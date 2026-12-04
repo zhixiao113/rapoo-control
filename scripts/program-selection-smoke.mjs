@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createState, validateState } from '../src/store.js';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const base = process.env.PREVIEW_URL || 'http://127.0.0.1:4173';
+await mkdir('artifacts', { recursive: true });
+const results = [], errors = [];
+try {
+  const context = await browser.newContext({ viewport: { width: 1180, height: 780 } });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  let ui = createState(), revision = 0, releaseCatalog;
+  ui.profiles[2].processes = ['reserved.exe'];
+  const baseline = structuredClone(ui);
+  const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
+  const view = () => structuredClone({ ui, revision, applied_id: ui.activeId, default_keys: ui.profiles[0].keys });
+  await context.addInitScript(() => {
+    window.__TAURI__ = { core: { invoke: (c, a) => window.__nativeInvoke(c, a) }, event: { listen: async () => () => {} } };
+  });
+  await page.exposeFunction('__nativeInvoke', async (command, args) => {
+    if (command === 'load_state') return view();
+    if (command === 'read_snapshot') return { revision, connected: true, battery: 80, message: '测试桥接', keys: [], actions: ui.profiles[0].keys };
+    if (command === 'list_processes') return ['notepad.exe'];
+    if (command === 'list_applications') { await catalogGate; return { applications: [{ name: '目录加载完成', executable: 'catalog-app.exe', source: 'installed', path: '', icon: '' }], games: [], warnings: [] }; }
+    if (command === 'save_state') { assert.equal(args.revision, revision); ui = validateState(args.ui); revision++; return view(); }
+    throw Error(`Unexpected command ${command}`);
+  });
+  await page.goto(base); await page.waitForSelector('[data-native-ready]');
+  await page.getByRole('button', { name: '配置文档', exact: true }).click();
+  const editor = page.locator('#editor');
+  await page.locator('[data-edit-profile="creative"]').click();
+  await editor.getByRole('button', { name: '添加应用', exact: true }).click();
+  const picker = page.waitForEvent('filechooser');
+  await editor.getByRole('button', { name: '手动选择 EXE', exact: true }).click();
+  const chooser = await picker;
+  releaseCatalog();
+  await page.locator('[data-process="catalog-app.exe"]').waitFor();
+  const selectionControlConnected = await chooser.element().evaluate(element => element.isConnected);
+  await chooser.setFiles([{ name: 'Manual-App.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('Not executable; file picker fixture only') }]);
+  const selected = editor.locator('[data-remove-process="manual-app.exe"]');
+  await selected.waitFor({ timeout: 3000 });
+  assert.equal(selectionControlConnected, true, 'background catalog refresh must not detach the active file picker');
+  results.push('manual EXE remains selected when catalog finishes while chooser is open');
+  await editor.getByRole('button', { name: '完成', exact: true }).click();
+  assert.equal(await selected.count(), 1);
+  await page.screenshot({ path: 'artifacts/program-selection-fixed.png', fullPage: true });
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  assert.deepEqual(ui.profiles[1].processes, ['manual-app.exe']);
+  await page.locator('[data-edit-profile="creative"]').click();
+  assert.equal(await selected.count(), 1);
+  assert.deepEqual(ui.profiles.map(p => [p.keys, p.dpi, p.polling, p.pointerSpeed]), baseline.profiles.map(p => [p.keys, p.dpi, p.polling, p.pointerSpeed]));
+  results.push('selected app appears immediately, after finish, and after save/reopen without changing keys or performance');
+  const pick = async () => {
+    const pending = page.waitForEvent('filechooser');
+    await editor.getByRole('button', { name: '手动选择 EXE', exact: true }).click();
+    return pending;
+  };
+  const file = name => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('Non-executable test fixture') });
+  await editor.getByRole('button', { name: '添加应用', exact: true }).click();
+  await (await pick()).setFiles([file('Manual-App.exe'), file('Second-App.exe'), file('RESERVED.EXE')]);
+  assert.equal(await selected.count(), 1);
+  assert.equal(await editor.locator('[data-remove-process="second-app.exe"]').count(), 1);
+  assert.equal(await editor.locator('[data-remove-process="reserved.exe"]').count(), 0);
+  assert.match(await page.locator('#toast').textContent(), /已由「专注模式」/);
+  results.push('manual multi-select deduplicates applications and rejects another profile owner');
+  await selected.click();
+  await (await pick()).setFiles(file('Manual-App.exe'));
+  assert.equal(await selected.count(), 1);
+  results.push('a removed EXE can be selected again');
+  const cancelled = await pick();
+  await cancelled.element().dispatchEvent('cancel');
+  assert.equal(await page.locator('#process-files').count(), 0);
+  assert.equal(await selected.count(), 1);
+  const late = await pick();
+  await editor.getByRole('button', { name: '取消', exact: true }).click();
+  await page.locator('[data-edit-profile="focus"]').click();
+  await late.setFiles(file('Wrong-Profile.exe'));
+  assert.equal(await editor.locator('[data-remove-process="wrong-profile.exe"]').count(), 0);
+  assert.equal(await page.locator('#process-files').count(), 0);
+  assert.deepEqual(ui.profiles[1].processes, ['manual-app.exe']);
+  assert.deepEqual(ui.profiles[2].processes, ['reserved.exe']);
+  results.push('cancel cleans up file input and late picker result cannot modify a different draft');
+  assert.deepEqual(errors, []);
+  console.log(results.join('\n'));
+  await writeFile('artifacts/program-selection-results.json', JSON.stringify({ ok: true, results, errors }, null, 2));
+} catch (error) {
+  await writeFile('artifacts/program-selection-results.json', JSON.stringify({ ok: false, results, errors, failure: error.message }, null, 2));
+  throw error;
+} finally { await browser.close(); }

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" fill="none">
+  <defs>
+    <linearGradient id="bg" x2="640" y2="360" gradientUnits="userSpaceOnUse"><stop stop-color="#f9fcff"/><stop offset="1" stop-color="#e7f1ff"/></linearGradient>
+    <linearGradient id="face" x1="265" y1="107" x2="390" y2="280" gradientUnits="userSpaceOnUse"><stop stop-color="white"/><stop offset="1" stop-color="#e4efff"/></linearGradient>
+  </defs>
+  <path fill="url(#bg)" d="M0 0h640v360H0z"/>
+  <circle cx="320" cy="180" r="134" fill="white" fill-opacity=".6"/>
+  <circle cx="320" cy="180" r="115" stroke="#d2e3fb"/>
+  <path d="M0 286h640M90 0v360M550 0v360" stroke="#dce9fa"/>
+  <ellipse cx="320" cy="282" rx="75" ry="10" fill="#8db3e9" fill-opacity=".18"/>
+  <rect x="308" y="78" width="24" height="13" rx="4" fill="#4a8ae6"/>
+  <path d="M320 91v13m57 13 10-10" stroke="#80aae2" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="320" cy="190" r="83" fill="url(#face)" stroke="#75a2e0" stroke-width="2.5"/>
+  <circle cx="320" cy="190" r="64" stroke="#d1e2fa" stroke-width="7"/>
+  <path d="M320 126a64 64 0 0 1 64 64" stroke="#347ee9" stroke-width="7" stroke-linecap="round"/>
+  <path d="M320 143v8m47 39h-8m-39 47v-8m-47-39h8" stroke="#97b9e6" stroke-width="2" stroke-linecap="round"/>
+  <path d="M320 157v33l-23 19" stroke="#347ee9" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="320" cy="190" r="5" fill="#347ee9"/>
+  <path d="M176 156h25m-18 12h18M444 232h25m-25 12h16" stroke="#a7c5ee" stroke-width="2" stroke-linecap="round"/>
+  <rect x="30" y="28" width="27" height="4" rx="2" fill="#347ee9"/><rect x="63" y="28" width="10" height="4" rx="2" fill="#b1ccef"/>
+</svg>

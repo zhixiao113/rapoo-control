@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createState, switchProfile, setProfilePreference, STORAGE_KEY } from '../src/store.js';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const base = process.env.PREVIEW_URL || 'http://127.0.0.1:4173';
+await mkdir('artifacts', { recursive: true });
+const results = [];
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1020 } });
+  const page = await context.newPage(); const errors = []; const calls = [];
+  let ui = createState(); let revision = 0; let applied = ui.activeId;
+  let rejectNext = false; let failPersist = false; let holdSave = false; let releaseSave;
+  let holdLoad = false; let releaseLoad;
+  const hardware = { dpi: 3200, polling: 250, pointer_speed: 10 };
+  const view = () => structuredClone({ ui, revision, applied_id: applied, default_keys: createState().profiles[0].keys });
+  page.on('pageerror', error => errors.push(error.message));
+  await context.addInitScript(() => {
+    window.__observerCalls = 0; window.__listeners = {};
+    const Observer = window.MutationObserver;
+    window.MutationObserver = class extends Observer { constructor(callback) { super((records, observer) => { if (++window.__observerCalls > 50) { observer.disconnect(); return; } callback(records, observer); }); } };
+    window.__TAURI__ = { core: { invoke: (command, args) => window.__nativeInvoke(command, args) }, event: { listen: async (name, listener) => { window.__listeners[name] = listener; return () => {}; } } };
+  });
+  await page.exposeFunction('__nativeInvoke', async (command, args) => {
+    calls.push({ command, args });
+    if (command === 'load_state') { const current = view(); if (holdLoad) { holdLoad = false; await new Promise(resolve=>{releaseLoad=resolve;}); } return current; }
+    if (command === 'initialize_state') { if (!ui) { ui = args.ui; revision++; } return view(); }
+    if (command === 'save_state') {
+      assert.equal(args.revision, revision); ui = args.ui; revision++;
+      const committed = view();
+      if (holdSave) { holdSave = false; await new Promise(resolve => { releaseSave = resolve; }); }
+      return committed;
+    }
+    if (command === 'apply_profile') { ui=switchProfile(ui,args.id); Object.assign(hardware,{dpi:ui.dpi,polling:ui.polling,pointer_speed:ui.pointerSpeed}); applied=args.id; revision++; return view(); }
+    if (command === 'list_processes') return ['code.exe', 'notepad.exe'];
+    if (command === 'read_snapshot') return { ...hardware, revision, connected: true, applied_id: applied, battery: 80, message: 'MT760 已连接', keys: [], actions: ['Q', ...createState().profiles[0].keys.slice(1)] };
+    if (command === 'set_profile_preference') {
+      assert.equal(args.profileId,ui.activeId); assert.equal(args.revision,revision);
+      const field=args.field, hwField=field==='pointerSpeed'?'pointer_speed':field, value=args.value;
+      if (rejectNext) { rejectNext = false; throw new Error('device busy'); }
+      const before = hardware[hwField]; hardware[hwField] = value;
+      if (failPersist) { failPersist = false; hardware[hwField] = before; throw new Error('disk full；已恢复原值'); }
+      ui=setProfilePreference(ui,args.profileId,field,value); revision++; const committed=view(); if(holdLoad){holdLoad=false;await new Promise(resolve=>{releaseLoad=resolve;});} return committed;
+    }
+    return null;
+  });
+  await page.goto(base);
+  await page.getByRole('button', { name: '配置文档', exact: true }).click();
+  await page.getByRole('button', { name: 'DPI 与性能', exact: true }).click();
+  assert.equal(await page.locator('.battery-card b').textContent(), '80%');
+  await page.locator('#dpi-range').fill('2450'); await page.locator('#dpi-range').press('Tab');
+  await page.getByRole('status').filter({ hasText: '回读确认' }).waitFor();
+  assert.equal(ui.dpi,2450);
+  const oldSnapshot = { ...hardware, revision, connected:true, battery:80, message:'MT760 已连接' };
+  holdLoad = true; await page.locator('[data-dpi="1600"]').click();
+  for(let i=0;!releaseLoad&&i<50;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(releaseLoad);
+  await page.evaluate(payload=>window.__listeners['device-snapshot']({payload}),oldSnapshot);
+  releaseLoad(); await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-busy'));
+  assert.equal(await page.locator('#dpi-output').textContent(),'1600'); assert.equal(ui.dpi,1600);
+  await page.locator('#dpi-range').fill('2450');
+  await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-busy'));
+  results.push('Delayed older device snapshot cannot overwrite a newer persisted preference.');
+  rejectNext = true; await page.locator('[data-dpi="1600"]').click();
+  await page.getByRole('status').filter({ hasText: 'device busy' }).waitFor();
+  assert.equal(await page.locator('#dpi-output').textContent(),'2450');
+  failPersist = true; await page.locator('[data-dpi="1600"]').click();
+  await page.getByRole('status').filter({ hasText: '已恢复原值' }).waitFor();
+  assert.equal(hardware.dpi,2450); assert.equal(ui.dpi,2450);
+  assert.equal(await page.locator('#dpi-output').textContent(),'2450');
+  results.push('No observer feedback; navigation, live battery, native slider and persistence-failure rollback pass.');
+  holdLoad=true; releaseLoad=null;
+  await page.locator('[data-dpi="1600"]').click();
+  for(let i=0;!releaseLoad&&i<50;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(releaseLoad);
+  ui=switchProfile(ui,'creative'); applied='creative'; revision++;
+  Object.assign(hardware,{dpi:ui.dpi,polling:ui.polling,pointer_speed:ui.pointerSpeed});
+  await page.evaluate(payload=>window.__listeners['state-changed']({payload}),view());
+  releaseLoad(); await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-busy'));
+  assert.equal(await page.locator('#profile-select').inputValue(),'creative');
+  assert.equal(await page.locator('#dpi-output').textContent(),'3200');
+  assert.equal(ui.profiles[0].dpi,1600); assert.equal(ui.profiles[1].dpi,3200);
+  await page.locator('#profile-select').selectOption('daily');
+  await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-busy'));
+  await page.locator('[data-dpi="2400"]').click(); await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-busy'));
+  results.push('A pending preference request stays with its captured profile; newer foreground selection wins.');
+  await page.getByRole('button',{name:'按键设置',exact:true}).click();
+  await page.locator('[data-key="6"]').click();
+  await page.getByRole('tab',{name:'组合键',exact:true}).click();
+  await page.getByRole('button',{name:'自定义按键',exact:true}).click(); await page.keyboard.press('F8');
+  holdSave=true; releaseSave=null;
+  await page.getByRole('button',{name:'确定',exact:true}).click();
+  for(let i=0;!releaseSave&&i<50;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(releaseSave); ui=switchProfile(ui,'creative'); applied='creative'; revision++;
+  await page.evaluate(payload=>window.__listeners['state-changed']({payload}),view());
+  releaseSave(); await page.waitForFunction(()=>!document.querySelector('#editor').open);
+  assert.equal(ui.profiles[0].keys[6],'F8');
+  assert.equal(await page.locator('#toast').textContent(),'按键配置已保存；当前设备尚未完整应用该文档。');
+  await page.locator('#profile-select').selectOption('daily');
+  await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-busy'));
+  results.push('Queued foreground switch cannot claim the edited profile is the newly active applied profile.');
+  await page.getByRole('button', { name: '按键设置', exact: true }).click();
+  await page.locator('[data-key="6"]').click();
+  await page.getByRole('tab', { name: '组合键', exact: true }).click();
+  await page.getByRole('button', { name: '自定义按键', exact: true }).click(); await page.keyboard.press('F8');
+  ui = switchProfile(ui,'creative'); applied = 'creative'; revision++;
+  await page.evaluate(payload => window.__listeners['state-changed']({ payload }), view());
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '按键配置已保存' }).waitFor();
+  assert.equal(ui.profiles[0].keys[6],'F8'); assert.equal(ui.profiles[1].keys[6],'forward');
+  results.push('Key draft stays bound to the profile opened, even after background auto-switch.');
+  await page.locator('[data-key="6"]').click();
+  await page.getByRole('tab', { name: '组合键', exact: true }).click();
+  for (const modifier of ['Ctrl', 'Shift']) await page.locator(`[name="modifier"][value="${modifier}"]`).locator('..').click();
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#editor').open);
+  assert.equal(ui.profiles[1].keys[6], 'Shift');
+  await page.locator('[data-key="6"]').click();
+  assert.equal(await page.locator('[name="modifier"]:checked').inputValue(), 'Shift');
+  assert.equal(await page.locator('.capture-key').textContent(), '自定义按键');
+  await page.getByRole('button', { name: '自定义按键', exact: true }).click(); await page.keyboard.press('F8');
+  assert.equal(await page.locator('[name="modifier"]:checked').inputValue(), '');
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#editor').open);
+  assert.equal(ui.profiles[1].keys[6], 'F8');
+  await page.locator('[data-key="6"]').click();
+  assert.equal(await page.locator('[name="modifier"]:checked').count(), 1);
+  assert.equal(await page.locator('[name="modifier"]:checked').inputValue(), '');
+  await page.locator('#disable-key').locator('..').click();
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#editor').open);
+  assert.equal(ui.profiles[1].keys[6], 'disabled');
+  await page.locator('[data-key="6"]').click();
+  assert.equal(await page.locator('#disable-key').isChecked(), true);
+  await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+  assert.equal(await page.locator('#disable-key').isChecked(), false);
+  await page.getByRole('tab', { name: '基本功能', exact: true }).click();
+  for (const action of ['win', 'back', 'forward', 'scrollUp', 'scrollDown', 'scrollLeft', 'scrollRight', 'computer', 'dpiCycle', 'closeWindow', 'lockPC', 'run', 'showDesktop', 'zoomIn', 'zoomOut']) assert.equal(await page.locator(`[name="basic-action"][value="${action}"]`).isEnabled(), true);
+  await page.getByRole('button', { name: '关闭按键设置', exact: true }).click();
+  results.push('Native combination modifiers, persisted dialog values, disable/default controls and verified basic action availability pass.');
+  for (const defaultAction of ['combo:Ctrl+F8', 'combo:Ctrl+Alt+F8', 'disabled']) {
+    const eventView = view(); eventView.default_keys[6] = defaultAction;
+    await page.evaluate(payload => window.__listeners['state-changed']({ payload }), eventView);
+    await page.locator('[data-key="6"]').click();
+    await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+    assert.equal(await page.locator('#disable-key').isChecked(), defaultAction === 'disabled');
+    if (defaultAction.startsWith('combo:')) {
+      assert.equal(await page.locator('[role="tab"][data-key-tab="combo"]').getAttribute('aria-selected'), 'true');
+      assert.equal(await page.locator('[name="modifier"]:checked').count(), 0);
+      assert.equal(await page.locator('.capture-key').textContent(), '自定义按键');
+      await page.getByRole('button', { name: '确定', exact: true }).click();
+      assert.equal(await page.locator('#editor').isVisible(), true);
+    }
+    await page.getByRole('button', { name: '关闭按键设置', exact: true }).click();
+  }
+  results.push('Restoring a combination or disabled default correctly restores every dialog control.');
+  ui.profiles[1].keys[6] = 'combo:Ctrl+F8'; revision++;
+  await page.evaluate(payload => window.__listeners['state-changed']({ payload }), view());
+  await page.locator('[data-key="6"]').click();
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  assert.equal(await page.locator('#editor').isVisible(), true);
+  assert.equal(ui.profiles[1].keys[6], 'combo:Ctrl+F8');
+  await page.locator('[name="modifier"][value="Ctrl"]').locator('..').click();
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#editor').open);
+  assert.equal(ui.profiles[1].keys[6], 'Ctrl');
+  results.push('Legacy Ctrl+F8 stays untouched until explicit reselection, then Ctrl saves without the old F8.');
+  await page.getByRole('button', { name: '软件设置', exact: true }).click();
+  holdSave = true; releaseSave = null;
+  await page.getByRole('switch', { name: '关闭窗口时释放界面', exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.hasAttribute('data-busy'));
+  for (let i=0;!releaseSave && i<50;i++) await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(releaseSave); ui = switchProfile(ui,'focus'); applied = 'focus'; revision++;
+  await page.evaluate(payload => window.__listeners['state-changed']({ payload }), view());
+  releaseSave();
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-busy'));
+  assert.equal(await page.locator('#profile-select').inputValue(),'focus');
+  results.push('Native state events received during save are queued and newest revision wins.');
+  await page.getByRole('button', { name: '切换宽屏预览', exact: true }).click();
+  assert.ok(calls.some(call => call.command === 'window_action' && call.args.action === 'maximize'));
+  assert.ok(await page.evaluate(() => window.__observerCalls < 10));
+  await page.screenshot({ path: 'artifacts/native-ui-smoke.png', fullPage: true });
+  const legacy = createState(); legacy.profiles[0].keys[6] = 'Q'; legacy.profiles[1].keys[6] = 'F8';
+  const originalKeys = legacy.profiles.map(profile=>[...profile.keys]);
+  ui = null; revision = 0; applied = null;
+  await page.addInitScript(({key,legacy}) => localStorage.setItem(key,JSON.stringify(legacy)), { key: STORAGE_KEY, legacy });
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.hasAttribute('data-native-ready'));
+  for (let i=0;!ui && i<50;i++) await new Promise(resolve=>setTimeout(resolve,20));
+  assert.ok(ui); assert.deepEqual(ui.profiles.map(profile=>profile.keys),originalKeys);
+  results.push('First native upgrade preserves every existing localStorage profile mapping.');
+  assert.deepEqual(errors,[]);
+  await writeFile('artifacts/native-smoke.json',JSON.stringify({passed:results,observerCallbacks:await page.evaluate(()=>window.__observerCalls)},null,2));
+  console.log(results.join('\n'));
+} finally { await browser.close(); }

@@ -1,0 +1,30 @@
+import { spawn } from 'node:child_process';
+import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const root = fileURLToPath(new URL('../', import.meta.url));
+const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
+const standalone = process.argv.includes('--standalone');
+const staged = process.argv.includes('--stage');
+if (standalone && staged) throw new Error('Choose --standalone or --stage');
+function run(command,args) {
+  return new Promise((resolve,reject)=>{
+    const child=spawn(command,args,{cwd:root,windowsHide:true,stdio:'inherit',env:{...process.env,CARGO_INCREMENTAL:'0'}});
+    child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(new Error(`${command} exited ${code}`)));
+  });
+}
+await run(process.execPath,['scripts/build-ui.mjs']);
+await run('cargo',['build','--release','--offline','--manifest-path','src-tauri/Cargo.toml']);
+const source=path.join(root,'src-tauri/target/release/rapoo-control.exe');
+const destinationName=staged?'artifacts/release/RapooControl.exe':standalone?`RapooControl-${version}.exe`:'RapooControl.exe';
+const destination=path.join(root,destinationName);
+await mkdir(path.dirname(destination),{recursive:true});
+await mkdir(path.join(root,'artifacts/backups'),{recursive:true});
+try { await copyFile(destination,path.join(root,`artifacts/backups/RapooControl-${standalone?`${version}-`:''}${Date.now()}.exe`)); }
+catch(error) { if(error.code!=='ENOENT')throw error; }
+await copyFile(source,destination);
+const hash=async file=>createHash('sha256').update(await readFile(path.join(root,file))).digest('hex');
+const manifest={builtAt:new Date().toISOString(),version,exe:await hash(destinationName),frontend:await hash('src/app.js'),store:await hash('src/store.js'),controller:await hash('src-tauri/src/controller.rs'),actions:await hash('src-tauri/src/actions.rs'),applications:await hash('src-tauri/src/applications.rs'),catalogScript:await hash('src-tauri/src/applications.ps1')};
+await writeFile(path.join(root,standalone||staged?`artifacts/native-build-${version}.json`:'artifacts/native-build.json'),JSON.stringify(manifest,null,2));
+console.log(`Built ${destination}\nSHA256 ${manifest.exe}`);
