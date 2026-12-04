@@ -5,6 +5,10 @@ mod auto_switch;
 mod battery;
 mod connection;
 mod controller;
+mod cursor_package;
+mod cursor_previews;
+mod cursor_scheme;
+mod cursor_skins;
 mod hid;
 mod platform;
 mod protocol;
@@ -511,6 +515,8 @@ fn main() {
             let path = app.path().app_data_dir()?.join("settings.json");
             let core = Arc::new(Controller::new(path).map_err(std::io::Error::other)?);
             app.manage(core.clone());
+            app.manage(Arc::new(cursor_skins::Downloads::default()));
+            app.manage(Arc::new(cursor_previews::PreviewCache::default()));
             tray(app)?;
             background(app.handle().clone(), core, instance.clone());
             if !background_start {
@@ -540,6 +546,15 @@ fn main() {
             list_processes,
             list_applications,
             list_game_executables,
+            cursor_skins::cursor_skin_status,
+            cursor_previews::cursor_skin_preview,
+            cursor_skins::download_cursor_skin,
+            cursor_skins::cancel_cursor_skin,
+            cursor_skins::open_cursor_skin_folder,
+            cursor_skins::open_cursor_skin_link,
+            cursor_skins::enable_cursor_skin,
+            cursor_skins::delete_cursor_skin,
+            cursor_skins::open_cursor_collection,
             window_action
         ])
         .build(tauri::generate_context!());

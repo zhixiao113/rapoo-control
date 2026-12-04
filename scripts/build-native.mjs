@@ -16,7 +16,8 @@ function run(command,args) {
 }
 await run(process.execPath,['scripts/build-ui.mjs']);
 await run('cargo',['build','--release','--offline','--manifest-path','src-tauri/Cargo.toml']);
-const source=path.join(root,'src-tauri/target/release/rapoo-control.exe');
+const cargoTarget=process.env.CARGO_TARGET_DIR?path.resolve(root,process.env.CARGO_TARGET_DIR):path.join(root,'src-tauri/target');
+const source=path.join(cargoTarget,'release/rapoo-control.exe');
 const destinationName=staged?'artifacts/release/RapooControl.exe':standalone?`RapooControl-${version}.exe`:'RapooControl.exe';
 const destination=path.join(root,destinationName);
 await mkdir(path.dirname(destination),{recursive:true});
@@ -25,6 +26,6 @@ try { await copyFile(destination,path.join(root,`artifacts/backups/RapooControl-
 catch(error) { if(error.code!=='ENOENT')throw error; }
 await copyFile(source,destination);
 const hash=async file=>createHash('sha256').update(await readFile(path.join(root,file))).digest('hex');
-const manifest={builtAt:new Date().toISOString(),version,exe:await hash(destinationName),frontend:await hash('src/app.js'),store:await hash('src/store.js'),controller:await hash('src-tauri/src/controller.rs'),actions:await hash('src-tauri/src/actions.rs'),applications:await hash('src-tauri/src/applications.rs'),catalogScript:await hash('src-tauri/src/applications.ps1')};
+const manifest={builtAt:new Date().toISOString(),version,exe:await hash(destinationName),frontend:await hash('src/app.js'),store:await hash('src/store.js'),controller:await hash('src-tauri/src/controller.rs'),actions:await hash('src-tauri/src/actions.rs'),applications:await hash('src-tauri/src/applications.rs'),catalogScript:await hash('src-tauri/src/applications.ps1'),cursorFrontend:await hash('src/cursor-skins.js'),cursorCatalog:await hash('src/cursor-themes.json'),cursorBackend:await hash('src-tauri/src/cursor_skins.rs'),previewCacheFrontend:await hash('src/cursor-preview-cache.js'),previewCacheBackend:await hash('src-tauri/src/cursor_previews.rs'),styles:await hash('src/styles.css'),tauriConfig:await hash('src-tauri/tauri.conf.json')};
 await writeFile(path.join(root,standalone||staged?`artifacts/native-build-${version}.json`:'artifacts/native-build.json'),JSON.stringify(manifest,null,2));
 console.log(`Built ${destination}\nSHA256 ${manifest.exe}`);

@@ -1,6 +1,6 @@
 ﻿[package]
 name = "rapoo-control"
-version = "0.3.19"
+version = "0.3.23"
 description = "Rapoo MT760 independent client"
 edition = "2021"
 rust-version = "1.85"
@@ -9,9 +9,13 @@ rust-version = "1.85"
 tauri-build = { version = "2.7.2", features = [] }
 
 [dependencies]
-tauri = { version = "2.12.3", features = ["tray-icon"] }
+tauri = { version = "2.12.3", features = ["tray-icon", "protocol-asset"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.10.9"
+image = { version = "0.25.9", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+flate2 = "1.1.10"
+crc32fast = "1.5.0"
 resvg = { version = "0.48.1", default-features = false }
 windows = { version = "0.62.2", features = [
   "Win32_Foundation",
@@ -28,6 +32,8 @@ windows = { version = "0.62.2", features = [
   "Win32_Graphics_Gdi",
   "Win32_System_LibraryLoader",
   "Win32_UI_Input",
+  "Win32_Networking_WinHttp",
+  "Win32_UI_Shell",
 ] }
 
 [profile.release]

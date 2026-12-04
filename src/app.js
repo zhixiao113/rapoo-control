@@ -1,3 +1,4 @@
+import { createCursorSkins } from './cursor-skins.js';
 import { ACTIONS, BUTTONS, DEFAULT_KEYS, NORMAL_MOUSE_KEYS, DEFAULT_PROFILE_ID, canEditKey, normalizeDefaultProfile, DPI_LEVELS, POLLING_RATES, SINGLE_KEYS, MODIFIER_KEYS, COMMON_PROCESSES, STORAGE_KEY, createState, createProfile, validateState, switchProfile, setProfilePreference, profileForProcess, actionLabel, normalizeProcess, normalizeWebsite, clearDefaultBindings, DEFAULT_BINDING_MESSAGE, connectionPresentation } from './store.js';
 
 const app = document.querySelector('#app');
@@ -7,6 +8,7 @@ const nativeHost = Boolean(window.__TAURI__?.core?.invoke);
 const invokeNative = (command, args) => window.__TAURI__.core.invoke(command, args);
 let nativeReady = !nativeHost;
 let nativeBusy = false;
+const cursorSkins = createCursorSkins({ native: nativeHost, invoke: invokeNative, notify, repaint: render });
 let nativeDefaults = [];
 let nativeSnapshot = null;
 let runningProcesses = [];
@@ -51,7 +53,7 @@ try { const stored = localStorage.getItem(STORAGE_KEY); state = stored ? validat
 catch { state = createState(); storageWarning = '原有本地数据无法加载，暂使用默认预览；原数据未覆盖。'; }
 if (!nativeHost) state = normalizeDefaultProfile(state);
 const requestedView = new URLSearchParams(location.search).get('view');
-let view = ['keys', 'dpi', 'profiles', 'settings'].includes(requestedView) ? requestedView : 'keys';
+let view = ['keys', 'dpi', 'profiles', 'skins', 'settings'].includes(requestedView) ? requestedView : 'keys';
 let collapsed = false;
 let expanded = false;
 let profileDraft = null;
@@ -59,6 +61,7 @@ let keyDraft = null;
 let returnFocus = null;
 let foregroundProcess = '';
 let toastTimer;
+let renderedView = null;
 const active = () => state.profiles.find(profile => profile.id === state.activeId);
 const imageSource = profile => profile.image || `./assets/profile-${profile.id === 'creative' ? 'gaming' : profile.id === 'focus' ? 'focus' : 'daily'}.svg`;
 function notify(message) {
@@ -131,10 +134,10 @@ function focusSelector(element) {
   return null;
 }
 function openDialog(label = '设置') { returnFocus = focusSelector(document.activeElement); dialog.setAttribute('aria-label', label); dialog.showModal(); mountToast(); }
-function navigate(nextView) { view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); }
+function navigate(nextView) { cursorSkins.leave(); view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); } }
 function sidebar() {
   const connection = connectionPresentation(nativeSnapshot, nativeHost);
-  return `<aside class="sidebar"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>0.3.19</span></div></div></aside>`;
+  return `<aside class="sidebar"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['skins', 'pointer', '\u6307\u9488\u76ae\u80a4'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>0.3.23</span></div></div></aside>`;
 }
 function windowBar() {
   return `<header class="top-bar" data-tauri-drag-region><div class="user-chip"><span class="avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span><div class="user-meta"><b>本地用户</b><small>MT760 无线办公鼠标</small></div><span class="top-sep"></span>${profileSelect()}</div><div class="window-actions"><span class="device-pill">MT760</span><button class="icon-btn" data-action="collapse" aria-label="收起设置窗口">${icon('minus')}</button><button class="icon-btn" data-action="expand" aria-label="切换宽屏预览">${icon('expand')}</button><button class="icon-btn window-close" data-action="collapse" aria-label="关闭设置窗口预览">${icon('close')}</button></div></header>`;
@@ -202,12 +205,18 @@ function settingsView() {
 }
 function render() {
   const focused = focusSelector(document.activeElement);
+  const previousMain = app.querySelector('main');
+  const previousScrollTop = renderedView === view ? previousMain?.scrollTop ?? 0 : 0;
   diagramObserver.disconnect();
   document.documentElement.dataset.design = 'blue';
   document.documentElement.toggleAttribute('data-native-ready', nativeReady);
   app.inert = nativeHost && (!nativeReady || nativeBusy);
-  app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ keys: keysView, dpi: dpiView, profiles: profilesView, settings: settingsView })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
+  app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ keys: keysView, dpi: dpiView, profiles: profilesView, skins: cursorSkins.render, settings: settingsView })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
+  renderedView = view;
+  const nextMain = app.querySelector('main');
+  if (nextMain && previousScrollTop) nextMain.scrollTop = previousScrollTop;
   if (focused) app.querySelector(focused)?.focus({ preventScroll: true });
+  cursorSkins.mountPreviews(app);
   const diagram = app.querySelector('.mouse-diagram');
   if (diagram) {
     diagramObserver.observe(diagram);
@@ -394,6 +403,7 @@ function deleteProfile(id) {
 }
 app.addEventListener('click', async event => {
   const button = event.target.closest('button'); if (!button || button.disabled) return;
+  if (button.dataset.skinAction) { await cursorSkins.action(button.dataset.skinAction, button.dataset.skin); return; }
   if (button.dataset.view) { navigate(button.dataset.view); return; }
   if (button.dataset.key !== undefined) { showKeyEditor(Number(button.dataset.key)); return; }
   if (button.dataset.profile) { chooseProfile(button.dataset.profile); return; }
@@ -411,6 +421,7 @@ app.addEventListener('click', async event => {
   }
 });
 app.addEventListener('input', event => {
+  if (event.target.id === 'skin-search') { if (!event.isComposing) cursorSkins.search(event.target.value); return; }
   if (event.target.id === 'dpi-range') document.querySelector('#dpi-output').textContent = event.target.value;
   if (event.target.id === 'pointer-range') {
     document.querySelector('#pointer-output').textContent = event.target.value;
@@ -419,6 +430,7 @@ app.addEventListener('input', event => {
   }
 });
 app.addEventListener('change', async event => {
+  if (event.target.id === 'skin-style') { cursorSkins.filter(event.target.value); return; }
   if (event.target.id === 'profile-select') chooseProfile(event.target.value);
   if (event.target.id === 'dpi-range') await setPreference('dpi', Number(event.target.value));
   if (event.target.id === 'pointer-range') await setPreference('pointerSpeed', Number(event.target.value));
@@ -427,6 +439,14 @@ app.addEventListener('change', async event => {
     if (profile) save(switchProfile(state, profile.id), `进程切换演示：${profile.name}`);
     else notify(state.settings.autoSwitch ? '此进程未关联配置。' : '自动切换已关闭。');
   }
+});
+app.addEventListener('keydown', event => {
+  const tab = event.target.closest('.skins-tabs [role="tab"]');
+  if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 'market' : event.key === 'End' ? 'library' : tab.dataset.skinAction === 'market' ? 'library' : 'market';
+  void cursorSkins.action(next);
+  app.querySelector(`#skin-${next}-tab`)?.focus({ preventScroll: true });
 });
 dialog.addEventListener('click', event => {
   const button = event.target.closest('button'); if (!button) return;
@@ -543,7 +563,10 @@ document.addEventListener('keydown', event => {
     const profile = state.profiles[Number(event.key) - 1]; if (profile) { event.preventDefault(); chooseProfile(profile.id); }
   }
 });
+app.addEventListener('compositionend', event => { if (event.target.id === 'skin-search') cursorSkins.search(event.target.value); });
+app.addEventListener('error', event => { if (event.target.dataset?.skinPreview) cursorSkins.previewFailed(event.target.dataset.skinPreview); }, true);
 render();
+if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); }
 if (storageWarning) notify(storageWarning);
 
 async function nativeWindow(action) {

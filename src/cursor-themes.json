@@ -1,0 +1,387 @@
+[
+  {
+    "id": "bibata-ice",
+    "name": "Bibata Modern Ice",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "release": "v2.0.7",
+    "filename": "Bibata-Modern-Ice-Windows.zip",
+    "url": "https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Ice-Windows.zip",
+    "bytes": 10277542,
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/56e7e67a-cf77-407c-871c-f663a93508f7",
+    "description": "简洁的白色圆润指针，深色描边让日常浏览和文字编辑更清晰。",
+    "tone": "ice",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "bibata-classic",
+    "name": "Bibata Modern Classic",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "release": "v2.0.7",
+    "filename": "Bibata-Modern-Classic-Windows.zip",
+    "url": "https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Classic-Windows.zip",
+    "bytes": 11131753,
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/04df0fbe-36fc-47bd-ad0a-c70eaea871f3",
+    "description": "深色主体搭配浅色轮廓，保留经典鼠标指针的辨识度与柔和边角。",
+    "tone": "dark",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "bibata-amber",
+    "name": "Bibata Modern Amber",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "release": "v2.0.7",
+    "filename": "Bibata-Modern-Amber-Windows.zip",
+    "url": "https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Amber-Windows.zip",
+    "bytes": 11979435,
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/d64d75e5-3ac9-45f3-8afe-e92719fd48d1",
+    "description": "温暖的琥珀黄配色，轮廓鲜明，适合希望指针更醒目的桌面。",
+    "tone": "amber",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "breezex-light",
+    "name": "BreezeX Light",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/BreezeX_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/BreezeX_Cursor/blob/v2.0.1/LICENSE",
+    "release": "v2.0.1",
+    "filename": "BreezeX-Light-Windows.zip",
+    "url": "https://github.com/ful1e5/BreezeX_Cursor/releases/download/v2.0.1/BreezeX-Light-Windows.zip",
+    "bytes": 10957095,
+    "preview": "https://github.com/ful1e5/BreezeX_Cursor/assets/24286590/d2e4c969-a358-42e1-b6bb-ddb0e9c94d30",
+    "description": "沿用 Breeze 风格的轻盈线条与浅色外观，覆盖常见指针状态。",
+    "tone": "ice",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "rose-pine",
+    "name": "Rosé Pine",
+    "author": "rose-pine",
+    "repository": "https://github.com/rose-pine/cursors",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/rose-pine/cursors/blob/v1.1.0/LICENSE",
+    "release": "v1.1.0",
+    "filename": "BreezeX-RosePine-Windows.zip",
+    "url": "https://github.com/rose-pine/cursors/releases/download/v1.1.0/BreezeX-RosePine-Windows.zip",
+    "bytes": 2012040,
+    "preview": "https://github.com/rose-pine/cursors/assets/44733677/0c4f6823-48d5-4ec1-8e1c-201b22463ea1",
+    "description": "以柔和的玫瑰色和深紫色点缀桌面，适合低对比度的深色主题。",
+    "tone": "rose",
+    "tags": [
+      "极简"
+    ],
+    "layout": "legacy"
+  },
+  {
+    "id": "rose-pine-dawn",
+    "name": "Rosé Pine Dawn",
+    "author": "rose-pine",
+    "repository": "https://github.com/rose-pine/cursors",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/rose-pine/cursors/blob/v1.1.0/LICENSE",
+    "release": "v1.1.0",
+    "filename": "BreezeX-RosePineDawn-Windows.zip",
+    "url": "https://github.com/rose-pine/cursors/releases/download/v1.1.0/BreezeX-RosePineDawn-Windows.zip",
+    "bytes": 1967277,
+    "preview": "https://github.com/rose-pine/cursors/assets/44733677/18272dae-5ad7-4ed0-9916-9ad2715347bf",
+    "description": "Rosé Pine 的浅色变体，暖白底色搭配柔和色彩，让日常操作更轻快。",
+    "tone": "dawn",
+    "tags": [
+      "极简"
+    ],
+    "layout": "legacy"
+  },
+  {
+    "id": "bibata-original-ice",
+    "name": "Bibata Original Ice",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "release": "v2.0.7",
+    "filename": "Bibata-Original-Ice-Windows.zip",
+    "url": "https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Original-Ice-Windows.zip",
+    "bytes": 10184464,
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/56e7e67a-cf77-407c-871c-f663a93508f7",
+    "description": "冰白配色的原版 Bibata，较锐利的边缘和清楚的轮廓适合日常桌面。",
+    "tone": "ice",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "bibata-original-classic",
+    "name": "Bibata Original Classic",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "release": "v2.0.7",
+    "filename": "Bibata-Original-Classic-Windows.zip",
+    "url": "https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Original-Classic-Windows.zip",
+    "bytes": 11075566,
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/04df0fbe-36fc-47bd-ad0a-c70eaea871f3",
+    "description": "经典黑配色的原版 Bibata，较锐利的边缘和清楚的轮廓适合日常桌面。",
+    "tone": "ice",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "bibata-original-amber",
+    "name": "Bibata Original Amber",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "release": "v2.0.7",
+    "filename": "Bibata-Original-Amber-Windows.zip",
+    "url": "https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Original-Amber-Windows.zip",
+    "bytes": 11894568,
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/d64d75e5-3ac9-45f3-8afe-e92719fd48d1",
+    "description": "琥珀配色的原版 Bibata，较锐利的边缘和清楚的轮廓适合日常桌面。",
+    "tone": "ice",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "breezex-black",
+    "name": "BreezeX Black",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/BreezeX_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/BreezeX_Cursor/blob/v2.0.1/LICENSE",
+    "release": "v2.0.1",
+    "filename": "BreezeX-Black-Windows.zip",
+    "url": "https://github.com/ful1e5/BreezeX_Cursor/releases/download/v2.0.1/BreezeX-Black-Windows.zip",
+    "bytes": 9025526,
+    "preview": "https://github.com/ful1e5/BreezeX_Cursor/assets/24286590/ebeb3bc7-3857-4b16-9894-8897507b1855",
+    "description": "深色 Breeze 指针，清晰的边缘和完整状态，适合浅色与深色桌面。",
+    "tone": "dark",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "breezex-dark",
+    "name": "BreezeX Dark",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/BreezeX_Cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/BreezeX_Cursor/blob/v2.0.1/LICENSE",
+    "release": "v2.0.1",
+    "filename": "BreezeX-Dark-Windows.zip",
+    "url": "https://github.com/ful1e5/BreezeX_Cursor/releases/download/v2.0.1/BreezeX-Dark-Windows.zip",
+    "bytes": 10045710,
+    "preview": "https://github.com/ful1e5/BreezeX_Cursor/assets/24286590/e6e7d402-8ef4-4f4b-8f4c-a7f634461d52",
+    "description": "深色 Breeze 指针，清晰的边缘和完整状态，适合浅色与深色桌面。",
+    "tone": "dark",
+    "tags": [
+      "极简"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "bibata-rainbow-modern",
+    "name": "Bibata Rainbow Modern",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor_Rainbow",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor_Rainbow/blob/v1.1.2/LICENSE",
+    "release": "v1.1.2",
+    "filename": "Bibata-Rainbow-Modern-Windows.zip",
+    "url": "https://github.com/ful1e5/Bibata_Cursor_Rainbow/releases/download/v1.1.2/Bibata-Rainbow-Modern-Windows.zip",
+    "bytes": 433758,
+    "preview": "https://raw.githubusercontent.com/ful1e5/Bibata_Cursor_Rainbow/v1.1.2/svg/branding/preview.svg",
+    "description": "彩虹色动态指针，常用状态随动画变换颜色，让指针更醒目。",
+    "tone": "rose",
+    "tags": [
+      "霓虹",
+      "动态"
+    ],
+    "layout": "legacy"
+  },
+  {
+    "id": "bibata-rainbow-original",
+    "name": "Bibata Rainbow Original",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor_Rainbow",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor_Rainbow/blob/v1.1.2/LICENSE",
+    "release": "v1.1.2",
+    "filename": "Bibata-Rainbow-Original-Windows.zip",
+    "url": "https://github.com/ful1e5/Bibata_Cursor_Rainbow/releases/download/v1.1.2/Bibata-Rainbow-Original-Windows.zip",
+    "bytes": 382803,
+    "preview": "https://raw.githubusercontent.com/ful1e5/Bibata_Cursor_Rainbow/v1.1.2/svg/branding/preview.svg",
+    "description": "彩虹色动态指针，常用状态随动画变换颜色，让指针更醒目。",
+    "tone": "rose",
+    "tags": [
+      "霓虹",
+      "动态"
+    ],
+    "layout": "legacy"
+  },
+  {
+    "id": "glass-glow",
+    "name": "Glass Glow",
+    "author": "MuseLinn",
+    "repository": "https://github.com/MuseLinn/glass-glow-cursors",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/MuseLinn/glass-glow-cursors/blob/v1.0.0/LICENSE",
+    "release": "v1.0.0",
+    "filename": "Glass-Glow-Cursors.zip",
+    "url": "https://github.com/MuseLinn/glass-glow-cursors/releases/download/v1.0.0/Glass-Glow-Cursors.zip",
+    "bytes": 4411719,
+    "preview": "https://raw.githubusercontent.com/MuseLinn/glass-glow-cursors/v1.0.0/sheet32.png",
+    "description": "半透明玻璃水滴造型配合柔和发光，整套 17 种角色均带动态效果。",
+    "tone": "dawn",
+    "tags": [
+      "磨砂",
+      "霓虹",
+      "动态"
+    ],
+    "layout": "windows"
+  },
+  {
+    "id": "retrosmart-classic",
+    "name": "Retrosmart Classic",
+    "author": "useless-anvil",
+    "repository": "https://github.com/useless-anvil/retrosmart-cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/useless-anvil/retrosmart-cursor/blob/v2.0.3/LICENSE",
+    "release": "v2.0.3",
+    "filename": "retrosmart-cursor-classic-v2.0.3-windows.zip",
+    "url": "https://github.com/useless-anvil/retrosmart-cursor/releases/download/v2.0.3/retrosmart-cursor-classic-v2.0.3-windows.zip",
+    "bytes": 2275315,
+    "preview": "https://raw.githubusercontent.com/useless-anvil/retrosmart-cursor/v2.0.3/media/banner.png",
+    "description": "复古像素风格，包含经典黑白方案，保留早期桌面的像素轮廓。",
+    "tone": "ice",
+    "tags": [
+      "像素风"
+    ],
+    "layout": "windows"
+  },
+  {
+    "id": "banana",
+    "name": "Banana",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/banana-cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/banana-cursor/blob/v2.0.0/LICENSE",
+    "release": "v2.0.0",
+    "filename": "Banana-Windows.zip",
+    "url": "https://github.com/ful1e5/banana-cursor/releases/download/v2.0.0/Banana-Windows.zip",
+    "bytes": 11536355,
+    "preview": "https://github.com/user-attachments/assets/02ae34f7-f555-447a-aeab-35297d0711ac",
+    "description": "香蕉造型的趣味指针，具备常见桌面状态与配套忙碌动画。",
+    "tone": "amber",
+    "tags": [
+      "拟物"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "banana-blue",
+    "name": "Banana Blue",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/banana-cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/banana-cursor/blob/v2.0.0/LICENSE",
+    "release": "v2.0.0",
+    "filename": "Banana-Blue-Windows.zip",
+    "url": "https://github.com/ful1e5/banana-cursor/releases/download/v2.0.0/Banana-Blue-Windows.zip",
+    "bytes": 11782152,
+    "preview": "https://github.com/user-attachments/assets/4af7e734-c2d3-4cf6-9986-68b44f7e1ea2",
+    "description": "香蕉造型的趣味指针，具备常见桌面状态与配套忙碌动画。",
+    "tone": "amber",
+    "tags": [
+      "拟物"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "banana-green",
+    "name": "Banana Green",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/banana-cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/banana-cursor/blob/v2.0.0/LICENSE",
+    "release": "v2.0.0",
+    "filename": "Banana-Green-Windows.zip",
+    "url": "https://github.com/ful1e5/banana-cursor/releases/download/v2.0.0/Banana-Green-Windows.zip",
+    "bytes": 11709768,
+    "preview": "https://github.com/user-attachments/assets/7ca834fd-369d-4c09-956d-dd7b15177c2a",
+    "description": "香蕉造型的趣味指针，具备常见桌面状态与配套忙碌动画。",
+    "tone": "amber",
+    "tags": [
+      "拟物"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "banana-red",
+    "name": "Banana Red",
+    "author": "ful1e5",
+    "repository": "https://github.com/ful1e5/banana-cursor",
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/banana-cursor/blob/v2.0.0/LICENSE",
+    "release": "v2.0.0",
+    "filename": "Banana-Red-Windows.zip",
+    "url": "https://github.com/ful1e5/banana-cursor/releases/download/v2.0.0/Banana-Red-Windows.zip",
+    "bytes": 11678950,
+    "preview": "https://github.com/user-attachments/assets/19316c10-1bca-424e-a85f-7472a2080af4",
+    "description": "香蕉造型的趣味指针，具备常见桌面状态与配套忙碌动画。",
+    "tone": "amber",
+    "tags": [
+      "拟物"
+    ],
+    "layout": "clickgen"
+  },
+  {
+    "id": "bocchi-ahoge",
+    "name": "Bocchi the Rock! Ahoge",
+    "author": "Sam Toki Studio",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "release": "v10.01",
+    "filename": "STMC.5.BTR.Ahoge.zip",
+    "url": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors/releases/download/v10.01/STMC.5.BTR.Ahoge.zip",
+    "bytes": 2355966,
+    "sha256": "d4a1b476ec6f0a35b914ff0c1350b695643fe1bb65ba72f52dddebdd0f720630",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%205%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "description": "《孤独摇滚！》呆毛主题。作者标注仅供个人免费使用，角色权利仍归原权利人。",
+    "tone": "ice",
+    "tags": [
+      "二次元"
+    ],
+    "layout": "samtoki-btr"
+  }
+]
