@@ -63,14 +63,67 @@ pub fn battery_packet() -> [u8; REPORT_SIZE] {
     packet
 }
 
-/// Battery percentage starts at index 2: status, echoed length, then value.
-pub fn battery_percent(reply: &[u8; REPORT_SIZE]) -> u8 {
-    reply[2]
+/// Battery response is status=1, echoed length=1, then percentage. Reject a
+/// valid response to a previous command instead of treating its payload as %.
+pub fn battery_percent(reply: &[u8; REPORT_SIZE]) -> Option<u8> {
+    (reply[0] == 1 && reply[1] == 1 && reply[2] <= 100).then_some(reply[2])
 }
 
 pub fn payload(reply: &[u8; REPORT_SIZE]) -> &[u8] {
     // Config replies echo status at 0 and a 3-byte header, data starts at 4.
     &reply[4..]
+}
+
+pub fn device_info_reply(reply: &[u8; REPORT_SIZE]) -> bool {
+    reply[..4] == [1, 24, 32, 0]
+}
+
+pub fn configuration_reply(reply: &[u8; REPORT_SIZE]) -> bool {
+    reply[..4] == [1, 0, 0, 0]
+}
+
+/// The current DPI index is payload byte 0 of the index read block.
+/// Subsequent bytes are separate device state, not the high bits of an index.
+pub fn dpi_index(data: &[u8]) -> Option<u32> {
+    if data.len() != 8 {
+        return None;
+    }
+    (data[0] < 7).then_some(u32::from(data[0]))
+}
+
+pub fn dpi_state(data: &[u8]) -> Option<(Vec<u8>, u32)> {
+    if data.len() != 24 {
+        return None;
+    }
+    let offset = (ADDR_DPI_INDEX - ADDR_DPI_TABLE) as usize;
+    Some((data[..offset].to_vec(), dpi_index(&data[offset..])?))
+}
+
+/// Configuration reports do not echo their address. Interleave each requested
+/// read with a distinct device-info response, then require two equal payloads.
+/// Never treat two success statuses for different commands as confirmation.
+pub fn stable_read(
+    address: u32,
+    len: u8,
+    mut exchange: impl FnMut(&[u8; REPORT_SIZE], bool) -> Option<[u8; REPORT_SIZE]>,
+) -> Option<Vec<u8>> {
+    let mut previous = None;
+    for _ in 0..4 {
+        let marker = exchange(&device_info_packet(), true)?;
+        if !device_info_reply(&marker) {
+            return None;
+        }
+        let report = exchange(&read_packet(len, address), false)?;
+        if !configuration_reply(&report) {
+            return None;
+        }
+        let current = payload(&report)[..usize::from(len)].to_vec();
+        if previous.as_ref() == Some(&current) {
+            return Some(current);
+        }
+        previous = Some(current);
+    }
+    None
 }
 
 pub fn polling_code(rate: u32) -> Option<u8> {
@@ -120,8 +173,97 @@ mod tests {
         reply[1] = 1;
         reply[2] = 80;
         reply[4] = 29;
-        assert_eq!(battery_percent(&reply), 80);
+        assert_eq!(battery_percent(&reply), Some(80));
         assert_eq!(payload(&reply)[0], 29);
+        reply[1] = 0;
+        assert_eq!(battery_percent(&reply), None);
+        reply[1] = 1;
+        reply[2] = 101;
+        assert_eq!(battery_percent(&reply), None);
+    }
+    #[test]
+    fn configuration_reads_use_distinct_markers_and_require_stable_payloads() {
+        let mut calls = 0;
+        let result = stable_read(ADDR_DPI_INDEX, 8, |packet, marker| {
+            calls += 1;
+            if marker {
+                assert_eq!(*packet, device_info_packet());
+                let mut reply = [0; REPORT_SIZE];
+                reply[..4].copy_from_slice(&[1, 24, 32, 0]);
+                Some(reply)
+            } else {
+                assert_eq!(*packet, read_packet(8, ADDR_DPI_INDEX));
+                let mut reply = [0; REPORT_SIZE];
+                reply[0] = 1;
+                reply[4] = if calls == 2 { 99 } else { 2 };
+                Some(reply)
+            }
+        })
+        .unwrap();
+        assert_eq!(result[0], 2);
+        assert_eq!(calls, 6);
+        assert!(stable_read(ADDR_DPI_INDEX, 8, |_, _| Some([1; REPORT_SIZE])).is_none());
+    }
+    #[test]
+    fn unstable_configuration_is_rejected_instead_of_used_as_a_write_baseline() {
+        let mut value = 0;
+        assert!(stable_read(ADDR_KEYS, 24, |_, marker| {
+            let mut reply = [0; REPORT_SIZE];
+            reply[0] = 1;
+            if marker {
+                reply[1] = 24;
+                reply[2] = 32;
+            } else {
+                value += 1;
+                reply[4] = value;
+            }
+            Some(reply)
+        })
+        .is_none());
+    }
+    #[test]
+    fn configuration_reads_reject_other_successful_commands_and_missing_markers() {
+        let mut configuration_requests = 0;
+        assert!(stable_read(ADDR_KEYS, 24, |_, marker| {
+            if !marker {
+                configuration_requests += 1;
+            }
+            let mut reply = [0; REPORT_SIZE];
+            reply[0] = 1;
+            Some(reply) // A stale configuration response cannot satisfy the marker.
+        })
+        .is_none());
+        assert_eq!(configuration_requests, 0);
+        for header in [[1, 1, 81, 0], [1, 24, 32, 0], [2, 0, 0, 0]] {
+            assert!(stable_read(ADDR_DPI_INDEX, 8, |_, marker| {
+                let mut reply = [0; REPORT_SIZE];
+                reply[..4].copy_from_slice(if marker { &[1, 24, 32, 0] } else { &header });
+                Some(reply)
+            })
+            .is_none());
+        }
+    }
+    #[test]
+    fn dpi_index_uses_vendor_byte_field_and_preserves_neighboring_state() {
+        let observed = [3, 0, 2, 3, 16, 0, 20, 0];
+        assert_eq!(dpi_index(&observed), Some(3));
+        assert_eq!(dpi_index(&[5, 0, 0, 0, 0, 0, 0, 0]), Some(5));
+        assert_eq!(dpi_index(&[7, 0, 0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(dpi_index(&[]), None);
+        assert_eq!(dpi_index(&[3]), None);
+    }
+    #[test]
+    fn combined_dpi_read_includes_index_without_a_second_device_command() {
+        let mut data = [0; 24];
+        data[..2].copy_from_slice(&16u16.to_le_bytes());
+        data[14..16].copy_from_slice(&[6, 0]);
+        data[16..].copy_from_slice(&[3, 0, 2, 3, 16, 0, 20, 0]);
+        let (table, index) = dpi_state(&data).unwrap();
+        assert_eq!(table, data[..16]);
+        assert_eq!(index, 3);
+        data[16] = 7;
+        assert!(dpi_state(&data).is_none());
+        assert!(dpi_state(&data[..16]).is_none());
     }
     #[test]
     fn polling_and_dpi_roundtrip() {

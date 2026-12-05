@@ -1,0 +1,192 @@
+{
+  "banana": {
+    "author": "ful1e5",
+    "bytes": 43246,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/banana-cursor/blob/v2.0.0/LICENSE",
+    "preview": "https://github.com/user-attachments/assets/02ae34f7-f555-447a-aeab-35297d0711ac",
+    "release": "v2.0.0",
+    "repository": "https://github.com/ful1e5/banana-cursor",
+    "src": "./assets/cursor-previews/a61d19ec65561f435e47f2e47721036c64e6049a2fb5cfa9cf69fdc28f99a947.webp"
+  },
+  "banana-blue": {
+    "author": "ful1e5",
+    "bytes": 43220,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/banana-cursor/blob/v2.0.0/LICENSE",
+    "preview": "https://github.com/user-attachments/assets/4af7e734-c2d3-4cf6-9986-68b44f7e1ea2",
+    "release": "v2.0.0",
+    "repository": "https://github.com/ful1e5/banana-cursor",
+    "src": "./assets/cursor-previews/03d6efe86cd40006688e86acedc9bf6f5fe24029fa10ac5f8e38d877dbe6de02.webp"
+  },
+  "banana-green": {
+    "author": "ful1e5",
+    "bytes": 49574,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/banana-cursor/blob/v2.0.0/LICENSE",
+    "preview": "https://github.com/user-attachments/assets/7ca834fd-369d-4c09-956d-dd7b15177c2a",
+    "release": "v2.0.0",
+    "repository": "https://github.com/ful1e5/banana-cursor",
+    "src": "./assets/cursor-previews/9f98245d23e2175787081b6d940b28ee66ba5a50872b48c32cb5405699250c26.webp"
+  },
+  "banana-red": {
+    "author": "ful1e5",
+    "bytes": 39550,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/banana-cursor/blob/v2.0.0/LICENSE",
+    "preview": "https://github.com/user-attachments/assets/19316c10-1bca-424e-a85f-7472a2080af4",
+    "release": "v2.0.0",
+    "repository": "https://github.com/ful1e5/banana-cursor",
+    "src": "./assets/cursor-previews/40e313c776851d044f25b2cfbb47d16c3748913e6513e03f0214d3e8e51c431c.webp"
+  },
+  "bibata-amber": {
+    "author": "ful1e5",
+    "bytes": 151376,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/d64d75e5-3ac9-45f3-8afe-e92719fd48d1",
+    "release": "v2.0.7",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "src": "./assets/cursor-previews/a40dd64da0632e3157e876fa26f4e68401568e10a3beaaff2665ea636329533b.webp"
+  },
+  "bibata-classic": {
+    "author": "ful1e5",
+    "bytes": 159152,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/04df0fbe-36fc-47bd-ad0a-c70eaea871f3",
+    "release": "v2.0.7",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "src": "./assets/cursor-previews/9a555ee545b43dfa26e6fa815ebb09302bd15eaf8c8b2bf0cc8852b844ae94e3.webp"
+  },
+  "bibata-ice": {
+    "author": "ful1e5",
+    "bytes": 143402,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/56e7e67a-cf77-407c-871c-f663a93508f7",
+    "release": "v2.0.7",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "src": "./assets/cursor-previews/5dab7b1d40342814614294f81cea2b485c156d59514a0febe10518bd36ac2cb7.webp"
+  },
+  "bibata-original-amber": {
+    "author": "ful1e5",
+    "bytes": 151376,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/d64d75e5-3ac9-45f3-8afe-e92719fd48d1",
+    "release": "v2.0.7",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "src": "./assets/cursor-previews/a40dd64da0632e3157e876fa26f4e68401568e10a3beaaff2665ea636329533b.webp"
+  },
+  "bibata-original-classic": {
+    "author": "ful1e5",
+    "bytes": 159152,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/04df0fbe-36fc-47bd-ad0a-c70eaea871f3",
+    "release": "v2.0.7",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "src": "./assets/cursor-previews/9a555ee545b43dfa26e6fa815ebb09302bd15eaf8c8b2bf0cc8852b844ae94e3.webp"
+  },
+  "bibata-original-ice": {
+    "author": "ful1e5",
+    "bytes": 143402,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor/blob/v2.0.7/LICENSE",
+    "preview": "https://github.com/ful1e5/Bibata_Cursor/assets/24286590/56e7e67a-cf77-407c-871c-f663a93508f7",
+    "release": "v2.0.7",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor",
+    "src": "./assets/cursor-previews/5dab7b1d40342814614294f81cea2b485c156d59514a0febe10518bd36ac2cb7.webp"
+  },
+  "bibata-rainbow-modern": {
+    "author": "ful1e5",
+    "bytes": 27324,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor_Rainbow/blob/v1.1.2/LICENSE",
+    "preview": "https://raw.githubusercontent.com/ful1e5/Bibata_Cursor_Rainbow/v1.1.2/svg/branding/preview.svg",
+    "release": "v1.1.2",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor_Rainbow",
+    "src": "./assets/cursor-previews/2ca5ff78f62b6af2ed8ecc2182786bf24e9f5314c48de477554b7619815391c5.webp"
+  },
+  "bibata-rainbow-original": {
+    "author": "ful1e5",
+    "bytes": 27324,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/Bibata_Cursor_Rainbow/blob/v1.1.2/LICENSE",
+    "preview": "https://raw.githubusercontent.com/ful1e5/Bibata_Cursor_Rainbow/v1.1.2/svg/branding/preview.svg",
+    "release": "v1.1.2",
+    "repository": "https://github.com/ful1e5/Bibata_Cursor_Rainbow",
+    "src": "./assets/cursor-previews/2ca5ff78f62b6af2ed8ecc2182786bf24e9f5314c48de477554b7619815391c5.webp"
+  },
+  "bocchi-ahoge": {
+    "author": "Sam Toki Studio",
+    "bytes": 53668,
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%205%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "release": "v10.01",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "src": "./assets/cursor-previews/4a23526d54fe88ee87f96142c5d945bdbbaf694298fad675b45b1db2b28ad8d7.webp"
+  },
+  "breezex-black": {
+    "author": "ful1e5",
+    "bytes": 25726,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/BreezeX_Cursor/blob/v2.0.1/LICENSE",
+    "preview": "https://github.com/ful1e5/BreezeX_Cursor/assets/24286590/ebeb3bc7-3857-4b16-9894-8897507b1855",
+    "release": "v2.0.1",
+    "repository": "https://github.com/ful1e5/BreezeX_Cursor",
+    "src": "./assets/cursor-previews/d99ea68d93925d0a9ad2f17e139066a0316efc7012a1c5087ca5bb1958451d48.webp"
+  },
+  "breezex-dark": {
+    "author": "ful1e5",
+    "bytes": 25632,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/BreezeX_Cursor/blob/v2.0.1/LICENSE",
+    "preview": "https://github.com/ful1e5/BreezeX_Cursor/assets/24286590/e6e7d402-8ef4-4f4b-8f4c-a7f634461d52",
+    "release": "v2.0.1",
+    "repository": "https://github.com/ful1e5/BreezeX_Cursor",
+    "src": "./assets/cursor-previews/997b68563eca1c49839ebc88f5a68271ce4aed17fb2ccba19ae9f4a000d47a14.webp"
+  },
+  "breezex-light": {
+    "author": "ful1e5",
+    "bytes": 26680,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/ful1e5/BreezeX_Cursor/blob/v2.0.1/LICENSE",
+    "preview": "https://github.com/ful1e5/BreezeX_Cursor/assets/24286590/d2e4c969-a358-42e1-b6bb-ddb0e9c94d30",
+    "release": "v2.0.1",
+    "repository": "https://github.com/ful1e5/BreezeX_Cursor",
+    "src": "./assets/cursor-previews/08f5bc4c385bf819dd8c23b3646a653be22f1944a4db928cc8e5f8ae31d72af1.webp"
+  },
+  "glass-glow": {
+    "author": "MuseLinn",
+    "bytes": 68778,
+    "license": "MIT",
+    "licenseUrl": "https://github.com/MuseLinn/glass-glow-cursors/blob/v1.0.0/LICENSE",
+    "preview": "https://raw.githubusercontent.com/MuseLinn/glass-glow-cursors/v1.0.0/sheet32.png",
+    "release": "v1.0.0",
+    "repository": "https://github.com/MuseLinn/glass-glow-cursors",
+    "src": "./assets/cursor-previews/a567131829140f14cf1411e05ef6508d70065452e7a7bbeb31755f73a3c0dbd4.webp"
+  },
+  "retrosmart-classic": {
+    "author": "useless-anvil",
+    "bytes": 18838,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/useless-anvil/retrosmart-cursor/blob/v2.0.3/LICENSE",
+    "preview": "https://raw.githubusercontent.com/useless-anvil/retrosmart-cursor/v2.0.3/media/banner.png",
+    "release": "v2.0.3",
+    "repository": "https://github.com/useless-anvil/retrosmart-cursor",
+    "src": "./assets/cursor-previews/86e33a613c5560367401dee3989d1d5915f7e330a66e5a389d76306097dd3df9.webp"
+  },
+  "rose-pine-dawn": {
+    "author": "rose-pine",
+    "bytes": 136978,
+    "license": "GPL-3.0",
+    "licenseUrl": "https://github.com/rose-pine/cursors/blob/v1.1.0/LICENSE",
+    "preview": "https://github.com/rose-pine/cursors/assets/44733677/18272dae-5ad7-4ed0-9916-9ad2715347bf",
+    "release": "v1.1.0",
+    "repository": "https://github.com/rose-pine/cursors",
+    "src": "./assets/cursor-previews/371f1c77e814303ba43e77e5034cbe19246e4f50dd0c07fdc86dedab91b51f42.webp"
+  }
+}

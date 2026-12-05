@@ -91,7 +91,7 @@ test('cursor page only downloads after action; handles progress/cancel/retry and
       if (command === 'delete_cursor_skin') return [];
     } });
     assert.equal(fetchCount, 0); skins.observe(); await skins.enter();
-    assert.equal(fetchCount, 1); assert.equal(calls.some(c => c.command === 'download_cursor_skin'), false);
+    assert.equal(fetchCount, 2); assert.equal(calls.some(c => c.command === 'download_cursor_skin'), false);
     assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length, catalog.length);
     skins.filter('像素风'); assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length, 1);
     skins.filter('二次元'); assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length, 1);

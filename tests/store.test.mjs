@@ -51,8 +51,7 @@ test('default profile protects normal mouse keys and permits only two side butto
 });
 
 test('wheel labels and defaults follow vendor wire slots, not visual order', () => {
-  // Vendor 0x52dcee–0x52dd0c: wire slots 7/8 -> keys 142/143 (side),
-  // wire slots 9/10 -> keys 11/12 (top wheel); independent factory snapshot agrees.
+  // Side-wheel directions and vertical-wheel directions occupy distinct slots.
   assert.deepEqual(BUTTONS.slice(7), ['横滚轮左', '横滚轮右', '滚轮前滚', '滚轮后滚']);
   assert.deepEqual(DEFAULT_KEYS.slice(7), ['scrollLeft', 'scrollRight', 'scrollUp', 'scrollDown']);
 });

@@ -1,12 +1,13 @@
 //! Small native child of Explorer's taskbar. No WebView and no helper process.
 use std::{
     cell::RefCell,
+    rc::Rc,
     sync::atomic::{AtomicI32, Ordering},
 };
 use windows::{
     core::{w, PCWSTR},
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{GetLastError, COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
@@ -17,7 +18,108 @@ const CLASS: PCWSTR = w!("RapooControlTaskbarBattery");
 static BATTERY: AtomicI32 = AtomicI32::new(-1);
 thread_local! { static PILL: RefCell<Option<Pill>> = const { RefCell::new(None) }; }
 thread_local! { static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) }; }
-thread_local! { static ICON: RefCell<Option<MouseIcon>> = const { RefCell::new(None) }; }
+thread_local! { static SERVICE: RefCell<Option<Service>> = const { RefCell::new(None) }; }
+#[cfg(debug_assertions)]
+thread_local! { static TICKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+const SERVICE_CLASS: PCWSTR = w!("RapooControlTaskbarTimer");
+const TIMER_ID: usize = 1;
+struct Service {
+    window: HWND,
+    source: Rc<dyn Fn() -> Option<(bool, Option<u8>)>>,
+    report: Rc<dyn Fn(String)>,
+}
+impl Drop for Service {
+    fn drop(&mut self) {
+        // SAFETY: The service is created and dropped only on the GUI thread.
+        unsafe {
+            let _ = KillTimer(Some(self.window), TIMER_ID);
+            let _ = DestroyWindow(self.window);
+        }
+    }
+}
+fn tick() {
+    let callbacks = SERVICE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .map(|s| (s.source.clone(), s.report.clone()))
+    });
+    if let Some((source, report)) = callbacks {
+        if let Some((enabled, battery)) = source() {
+            if let Some(error) = refresh(enabled, battery) {
+                report(error);
+            }
+        }
+        #[cfg(debug_assertions)]
+        TICKS.with(|ticks| ticks.set(ticks.get().wrapping_add(1)));
+    }
+}
+unsafe extern "system" fn timer_procedure(
+    window: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    // SAFETY: Windows invokes this callback for our message-only GUI window.
+    if message == WM_TIMER && wp.0 == TIMER_ID {
+        tick();
+        LRESULT(0)
+    } else {
+        DefWindowProcW(window, message, wp, lp)
+    }
+}
+/// Own a native timer independent of WebViews and the device-I/O loop. Source
+/// must only read cached state; it must never perform a HID/GATT transaction.
+pub fn start(
+    source: impl Fn() -> Option<(bool, Option<u8>)> + 'static,
+    report: impl Fn(String) + 'static,
+) -> Result<(), String> {
+    stop();
+    unsafe {
+        // SAFETY: Called from Tauri setup on its GUI thread. HWND_MESSAGE has
+        // no visible surface, taskbar button, WebView, or external process.
+        let instance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(timer_procedure),
+            hInstance: instance.into(),
+            lpszClassName: SERVICE_CLASS,
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        let window = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            SERVICE_CLASS,
+            w!("Rapoo taskbar timer"),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let service = Service {
+            window,
+            source: Rc::new(source),
+            report: Rc::new(report),
+        };
+        if SetTimer(Some(window), TIMER_ID, 1000, None) == 0 {
+            return Err(format!("任务栏定时器启动失败：{}", GetLastError().0));
+        }
+        SERVICE.with(|state| *state.borrow_mut() = Some(service));
+    }
+    tick();
+    Ok(())
+}
+/// Shut down on the GUI thread when quitting the native application.
+pub fn stop() {
+    let service = SERVICE.with(|state| state.borrow_mut().take());
+    drop(service);
+    let _ = update(false, None);
+}
 
 struct MouseIcon {
     size: u32,
@@ -25,7 +127,7 @@ struct MouseIcon {
 }
 fn rasterize_mouse(size: u32) -> Result<MouseIcon, String> {
     let tree = resvg::usvg::Tree::from_data(
-        include_bytes!("../../assets/mouse-status.svg"),
+        include_bytes!("../../assets/mouse-taskbar.svg"),
         &resvg::usvg::Options::default(),
     )
     .map_err(|error| error.to_string())?;
@@ -38,32 +140,36 @@ fn rasterize_mouse(size: u32) -> Result<MouseIcon, String> {
         ),
         &mut pixmap.as_mut(),
     );
-    // Composite premultiplied RGBA onto the pill background; GDI expects BGRA.
-    let mut pixels = pixmap.take();
-    for pixel in pixels.chunks_exact_mut(4) {
-        let [r, g, b, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
-        let blend = |value: u8, background: u16| {
-            (u16::from(value) + (background * (255 - u16::from(alpha)) + 127) / 255).min(255) as u8
-        };
-        pixel.copy_from_slice(&[blend(b, 250), blend(g, 246), blend(r, 242), 255]);
-    }
-    Ok(MouseIcon { size, pixels })
+    Ok(MouseIcon {
+        size,
+        pixels: pixmap.take(),
+    })
 }
 
-unsafe fn draw_mouse(dc: HDC, x: i32, y: i32, size: u32) {
-    // SAFETY: The paint HDC is live on this GUI thread; cached pixels outlive
-    // SetDIBitsToDevice and contain exactly size*size BGRA pixels.
-    ICON.with(|icon| {
-        let mut icon = icon.borrow_mut();
-        if icon.as_ref().is_none_or(|icon| icon.size != size) {
-            *icon = rasterize_mouse(size).ok();
+struct Surface {
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    bits: *mut u8,
+    length: usize,
+}
+impl Surface {
+    fn new(width: i32, height: i32) -> Result<Self, String> {
+        if width <= 0 || height <= 0 || width > 2048 || height > 512 {
+            return Err("任务栏绘制尺寸无效".into());
         }
-        if let Some(icon) = icon.as_ref() {
-            let bitmap = BITMAPINFO {
+        // SAFETY: The memory DC and top-down 32-bit DIB are local to the GUI
+        // thread. The selected bitmap is restored before either is deleted.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            if dc.is_invalid() {
+                return Err("无法创建设备上下文".into());
+            }
+            let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: size as i32,
-                    biHeight: -(size as i32),
+                    biWidth: width,
+                    biHeight: -height,
                     biPlanes: 1,
                     biBitCount: 32,
                     biCompression: BI_RGB.0,
@@ -71,22 +177,233 @@ unsafe fn draw_mouse(dc: HDC, x: i32, y: i32, size: u32) {
                 },
                 ..Default::default()
             };
-            SetDIBitsToDevice(
+            let mut bits = std::ptr::null_mut();
+            let bitmap = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            {
+                Ok(bitmap) => bitmap,
+                Err(error) => {
+                    let _ = DeleteDC(dc);
+                    return Err(error.to_string());
+                }
+            };
+            let previous = SelectObject(dc, bitmap.into());
+            if previous.is_invalid() || bits.is_null() {
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(dc);
+                return Err("无法选择任务栏位图".into());
+            }
+            let length = width as usize * height as usize * 4;
+            std::ptr::write_bytes(bits.cast::<u8>(), 0, length);
+            Ok(Self {
                 dc,
-                x,
-                y,
-                size,
-                size,
-                0,
-                0,
-                0,
-                size,
-                icon.pixels.as_ptr().cast(),
-                &bitmap,
-                DIB_RGB_COLORS,
-            );
+                bitmap,
+                previous,
+                bits: bits.cast(),
+                length,
+            })
         }
-    });
+    }
+    fn pixels(&self) -> &[u8] {
+        // SAFETY: Flush all GDI writes before reading this live DIB buffer.
+        unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts(self.bits, self.length)
+        }
+    }
+}
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+struct Frame {
+    width: i32,
+    height: i32,
+    pixels: Vec<u8>,
+}
+fn text_pixels(text: &str, height: i32) -> Result<Frame, String> {
+    const SCALE: i32 = 4;
+    let font_height = (height * 13 / 30).max(10);
+    let surface = Surface::new(128 * SCALE, (font_height + 8) * SCALE)?;
+    let mut text: Vec<u16> = text.encode_utf16().collect();
+    // Render a grayscale white coverage mask at 4x, then downsample to true
+    // premultiplied alpha. ClearType color fringes never enter the result.
+    unsafe {
+        let font = CreateFontW(
+            -font_height * SCALE,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY,
+            0,
+            w!("Segoe UI"),
+        );
+        if font.is_invalid() {
+            return Err("无法创建任务栏字体".into());
+        }
+        let previous = SelectObject(surface.dc, font.into());
+        SetBkMode(surface.dc, TRANSPARENT);
+        SetTextColor(surface.dc, color(255, 255, 255));
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 128 * SCALE,
+            bottom: (font_height + 8) * SCALE,
+        };
+        let drawn = DrawTextW(
+            surface.dc,
+            &mut text,
+            &mut rect,
+            DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        let _ = GdiFlush();
+        SelectObject(surface.dc, previous);
+        let _ = DeleteObject(font.into());
+        if drawn == 0 {
+            return Err("任务栏文字绘制失败".into());
+        }
+    }
+    let width = 128;
+    let mask_height = font_height + 8;
+    let mut alpha = vec![0u8; (width * mask_height) as usize];
+    let pixels = surface.pixels();
+    for y in 0..mask_height {
+        for x in 0..width {
+            let mut sum = 0u32;
+            for sy in 0..SCALE {
+                for sx in 0..SCALE {
+                    let at = (((y * SCALE + sy) * (width * SCALE) + x * SCALE + sx) * 4) as usize;
+                    sum += u32::from(pixels[at]);
+                }
+            }
+            alpha[(y * width + x) as usize] = (sum / (SCALE * SCALE) as u32) as u8;
+        }
+    }
+    let mut bounds = (width, mask_height, 0, 0);
+    for y in 0..mask_height {
+        for x in 0..width {
+            if alpha[(y * width + x) as usize] > 0 {
+                bounds.0 = bounds.0.min(x);
+                bounds.1 = bounds.1.min(y);
+                bounds.2 = bounds.2.max(x + 1);
+                bounds.3 = bounds.3.max(y + 1);
+            }
+        }
+    }
+    if bounds.2 == 0 {
+        return Err("任务栏文字为空".into());
+    }
+    let (left, top, right, bottom) = bounds;
+    let mut pixels = Vec::new();
+    for y in top..bottom {
+        for x in left..right {
+            let a = alpha[(y * width + x) as usize];
+            pixels.extend_from_slice(&[a, a, a, a]);
+        }
+    }
+    Ok(Frame {
+        width: right - left,
+        height: bottom - top,
+        pixels,
+    })
+}
+fn render_frame(height: i32, battery: i32) -> Result<Frame, String> {
+    let text = text_pixels(&battery_text(battery), height)?;
+    let icon_height = (height * 18 / 30).max(14);
+    let icon = rasterize_mouse(icon_height as u32)?;
+    // Trim SVG's transparent side bearings before placing the label.
+    let mut left = icon.size as i32;
+    let mut right = 0;
+    for y in 0..icon.size {
+        for x in 0..icon.size {
+            if icon.pixels[((y * icon.size + x) * 4 + 3) as usize] > 0 {
+                left = left.min(x as i32);
+                right = right.max(x as i32 + 1);
+            }
+        }
+    }
+    let icon_width = right - left;
+    if icon_width <= 0 {
+        return Err("任务栏鼠标图标为空".into());
+    }
+    let gap = (height * 4 / 30).max(3);
+    let pad = (height * 2 / 30).max(1);
+    let width = pad * 2 + icon_width + gap + text.width;
+    let mut frame = Frame {
+        width,
+        height,
+        pixels: vec![0; (width * height * 4) as usize],
+    };
+    let icon_y = (height - icon_height) / 2;
+    for y in 0..icon_height {
+        for x in 0..icon_width {
+            let from = ((y * icon_height + left + x) * 4) as usize;
+            let to = (((y + icon_y) * width + pad + x) * 4) as usize;
+            frame.pixels[to..to + 4].copy_from_slice(&icon.pixels[from..from + 4]);
+        }
+    }
+    let tint: [u8; 3] = if (0..=20).contains(&battery) {
+        [220, 64, 64]
+    } else {
+        [30, 151, 91]
+    };
+    for y in 0..text.height {
+        for x in 0..text.width {
+            let a = text.pixels[((y * text.width + x) * 4 + 3) as usize];
+            let to = (((y + (height - text.height) / 2) * width + pad + icon_width + gap + x) * 4)
+                as usize;
+            for (channel, value) in tint.iter().enumerate() {
+                frame.pixels[to + channel] = (u16::from(*value) * u16::from(a) / 255) as u8;
+            }
+            frame.pixels[to + 3] = a;
+        }
+    }
+    Ok(frame)
+}
+fn present(window: HWND, frame: &Frame) -> Result<(), String> {
+    let surface = Surface::new(frame.width, frame.height)?;
+    // SAFETY: Frame contains width*height premultiplied RGBA pixels, copied
+    // into a top-down BGRA DIB. Windows copies it during UpdateLayeredWindow.
+    unsafe {
+        let target = std::slice::from_raw_parts_mut(surface.bits, surface.length);
+        for (dst, src) in target.chunks_exact_mut(4).zip(frame.pixels.chunks_exact(4)) {
+            dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
+        }
+        let size = windows::Win32::Foundation::SIZE {
+            cx: frame.width,
+            cy: frame.height,
+        };
+        let origin = windows::Win32::Foundation::POINT::default();
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        UpdateLayeredWindow(
+            window,
+            None,
+            None,
+            Some(&size),
+            Some(surface.dc),
+            Some(&origin),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        )
+        .map_err(|error| error.to_string())
+    }
 }
 
 /// Return a changed failure once, so a blocked Explorer operation cannot spam
@@ -111,6 +428,7 @@ struct Pill {
     window: HWND,
     parent: HWND,
     battery: i32,
+    frame: Option<Frame>,
 }
 impl Drop for Pill {
     fn drop(&mut self) {
@@ -142,76 +460,13 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
     }
 }
 unsafe fn paint(window: HWND) {
-    // SAFETY: Called on WM_PAINT's GUI thread. The HDC lives from BeginPaint to
-    // EndPaint; selected GDI objects are restored before deletion.
-    let mut state = PAINTSTRUCT::default();
-    let dc = BeginPaint(window, &mut state);
-    if dc.is_invalid() {
-        return;
+    // Validate the region only: the alpha surface is uploaded when its cached
+    // battery/size changes; WM_PAINT never creates a background or GDI text.
+    let mut paint = PAINTSTRUCT::default();
+    let dc = BeginPaint(window, &mut paint);
+    if !dc.is_invalid() {
+        let _ = EndPaint(window, &paint);
     }
-    let mut rect = RECT::default();
-    let _ = GetClientRect(window, &mut rect);
-    let height = rect.bottom.max(1);
-    let width = rect.right.max(1);
-    let black = CreateSolidBrush(COLORREF(0));
-    FillRect(dc, &rect, black);
-    let _ = DeleteObject(black.into());
-    let background = CreateSolidBrush(color(242, 246, 250));
-    let border = CreatePen(PS_SOLID, 1, color(208, 219, 230));
-    let old_brush = SelectObject(dc, background.into());
-    let old_pen = SelectObject(dc, border.into());
-    let _ = RoundRect(dc, 1, 1, width - 1, height - 1, height - 2, height - 2);
-    let x = width * 14 / 116;
-    let mouse_width = height * 4 / 5;
-    let y = (height - mouse_width) / 2;
-    SelectObject(dc, old_pen);
-    SelectObject(dc, old_brush);
-    let _ = DeleteObject(border.into());
-    let _ = DeleteObject(background.into());
-    draw_mouse(dc, x, y, mouse_width as u32);
-    let font = CreateFontW(
-        -(height * 15 / 30),
-        0,
-        0,
-        0,
-        600,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
-        0,
-        w!("Segoe UI"),
-    );
-    let old_font = SelectObject(dc, font.into());
-    SetBkMode(dc, TRANSPARENT);
-    let battery = BATTERY.load(Ordering::Relaxed);
-    SetTextColor(
-        dc,
-        if (0..=20).contains(&battery) {
-            color(220, 64, 64)
-        } else {
-            color(30, 151, 91)
-        },
-    );
-    let mut text: Vec<_> = battery_text(battery).encode_utf16().collect();
-    let mut text_rect = RECT {
-        left: x + mouse_width + 7,
-        top: 0,
-        right: width - 10,
-        bottom: height,
-    };
-    DrawTextW(
-        dc,
-        &mut text,
-        &mut text_rect,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-    );
-    SelectObject(dc, old_font);
-    let _ = DeleteObject(font.into());
-    let _ = EndPaint(window, &state);
 }
 fn battery_text(percent: i32) -> String {
     if (0..=100).contains(&percent) {
@@ -219,6 +474,20 @@ fn battery_text(percent: i32) -> String {
     } else {
         "--%".into()
     }
+}
+#[cfg(debug_assertions)]
+pub(crate) fn lifecycle_probe() -> serde_json::Value {
+    PILL.with(|state| unsafe {
+        let state = state.borrow();
+        let window = state.as_ref().map_or(HWND::default(), |pill| pill.window);
+        serde_json::json!({
+            "window": window.0 as usize,
+            "alive": IsWindow(Some(window)).as_bool(),
+            "visible": IsWindowVisible(window).as_bool(),
+            "battery": BATTERY.load(Ordering::Relaxed),
+            "ticks": TICKS.with(|ticks| ticks.get()),
+        })
+    })
 }
 
 unsafe fn create(parent: HWND) -> Result<Pill, String> {
@@ -253,9 +522,9 @@ unsafe fn create(parent: HWND) -> Result<Pill, String> {
         window,
         parent,
         battery: -2,
+        frame: None,
     };
-    SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_COLORKEY)
-        .map_err(|e| e.to_string())?;
+    present(window, &render_frame(30, -1)?)?;
     // Initialize the layered surface as a top-level tool window, then attach
     // it as a child (also works in callers without a Windows-8 manifest).
     SetWindowLongPtrW(window, GWL_STYLE, WS_CHILD.0 as isize);
@@ -302,7 +571,17 @@ pub fn update(enabled: bool, battery: Option<u8>) -> Result<(), String> {
             return Ok(());
         }
         let height = (bar.bottom - 12).clamp(22, 40);
-        let width = height * 116 / 30;
+        let current = battery.filter(|v| *v <= 100).map_or(-1, i32::from);
+        let redraw = pill.battery != current
+            || pill
+                .frame
+                .as_ref()
+                .is_none_or(|frame| frame.height != height);
+        if redraw {
+            pill.frame = Some(render_frame(height, current)?);
+        }
+        let frame = pill.frame.as_ref().unwrap();
+        let width = frame.width;
         let mut anchor = bar.right - 180;
         if let Ok(tray) = FindWindowExW(Some(parent), None, w!("TrayNotifyWnd"), PCWSTR::null()) {
             let mut r = RECT::default();
@@ -320,10 +599,7 @@ pub fn update(enabled: bool, battery: Option<u8>) -> Result<(), String> {
             let _ = ShowWindow(pill.window, SW_HIDE);
             return Ok(());
         }
-        let current = battery.filter(|v| *v <= 100).map_or(-1, i32::from);
         BATTERY.store(current, Ordering::Relaxed);
-        let mut old = RECT::default();
-        let _ = GetClientRect(pill.window, &mut old);
         SetWindowPos(
             pill.window,
             Some(HWND_TOP),
@@ -334,8 +610,11 @@ pub fn update(enabled: bool, battery: Option<u8>) -> Result<(), String> {
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         )
         .map_err(|e| e.to_string())?;
-        if pill.battery != current || old.right != width || old.bottom != height {
-            let _ = InvalidateRect(Some(pill.window), None, false);
+        if redraw {
+            if let Err(error) = present(pill.window, frame) {
+                pill.frame = None;
+                return Err(error);
+            }
             pill.battery = current;
         }
         Ok(())
@@ -346,19 +625,95 @@ pub fn update(enabled: bool, battery: Option<u8>) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn native_timer_needs_no_webview_and_stops_its_callback_and_message_window() {
+        let calls = Rc::new(std::cell::Cell::new(0u32));
+        let observed = calls.clone();
+        start(
+            move || {
+                observed.set(observed.get() + 1);
+                None
+            },
+            |_| panic!("no rendering should be requested while cache is busy"),
+        )
+        .unwrap();
+        let window = SERVICE.with(|state| state.borrow().as_ref().unwrap().window);
+        assert_eq!(calls.get(), 1);
+        // SAFETY: This message-only window is owned by the current test thread.
+        unsafe {
+            assert!(!IsWindowVisible(window).as_bool());
+            SendMessageW(window, WM_TIMER, Some(WPARAM(TIMER_ID)), None);
+            assert_eq!(calls.get(), 2);
+        }
+        stop();
+        assert!(SERVICE.with(|state| state.borrow().is_none()));
+        assert!(PILL.with(|state| state.borrow().is_none()));
+        unsafe {
+            assert!(!IsWindow(Some(window)).as_bool());
+        }
+    }
+    #[test]
     fn supplied_svg_renders_antialiased_at_taskbar_sizes() {
         for size in [18, 24, 32] {
             let icon = rasterize_mouse(size).unwrap();
             assert_eq!(icon.pixels.len(), (size * size * 4) as usize);
-            assert_eq!(&icon.pixels[..4], &[250, 246, 242, 255]);
+            assert_eq!(&icon.pixels[..4], &[0, 0, 0, 0]);
             assert!(
-                icon.pixels.chunks_exact(4).any(|p| p == [77, 77, 77, 255]),
-                "original SVG fill must be present"
+                icon.pixels.chunks_exact(4).any(|p| p[3] > 128 && p[0] > 0),
+                "mouse outline color must be present"
             );
             assert!(
-                icon.pixels.chunks_exact(4).any(|p| p[2] > 77 && p[2] < 242),
+                icon.pixels.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255),
                 "edges must be antialiased"
             );
+        }
+    }
+    #[test]
+    fn alpha_frame_has_transparent_margins_smooth_edges_and_compact_spacing() {
+        for height in [22, 30, 40] {
+            for battery in [-1, 0, 81, 100] {
+                let frame = render_frame(height, battery).unwrap();
+                assert!(frame.width < height * 3);
+                assert!(frame.pixels[..(frame.width * 4) as usize]
+                    .iter()
+                    .all(|p| *p == 0));
+                assert!(frame.pixels.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255));
+                assert!(frame
+                    .pixels
+                    .chunks_exact(4)
+                    .all(|p| p[..3].iter().all(|v| *v <= p[3])));
+                let occupied: Vec<_> = (0..frame.width)
+                    .filter(|x| {
+                        (0..height)
+                            .any(|y| frame.pixels[((y * frame.width + x) * 4 + 3) as usize] > 0)
+                    })
+                    .collect();
+                let gaps: Vec<_> = occupied
+                    .windows(2)
+                    .map(|pair| pair[1] - pair[0] - 1)
+                    .collect();
+                assert!(*gaps.iter().max().unwrap() <= (height * 4 / 30).max(3));
+                if height == 30 && battery == 81 {
+                    let _ = std::fs::create_dir_all("../artifacts");
+                    let mut straight = frame.pixels.clone();
+                    for pixel in straight.chunks_exact_mut(4) {
+                        let a = u16::from(pixel[3]);
+                        for value in &mut pixel[..3] {
+                            *value = (u16::from(*value) * 255)
+                                .checked_div(a)
+                                .unwrap_or(0)
+                                .min(255) as u8;
+                        }
+                    }
+                    image::save_buffer(
+                        "../artifacts/taskbar-alpha-81.png",
+                        &straight,
+                        frame.width as u32,
+                        height as u32,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
+            }
         }
     }
     #[test]
@@ -396,6 +751,13 @@ mod tests {
             let hwnd = pill.window;
             assert!(IsWindow(Some(hwnd)).as_bool());
             assert_eq!(GetParent(hwnd).unwrap(), parent);
+            for height in [22, 30, 40] {
+                let frame = render_frame(height, 100).unwrap();
+                present(hwnd, &frame).unwrap();
+                let mut rect = RECT::default();
+                GetClientRect(hwnd, &mut rect).unwrap();
+                assert_eq!((rect.right, rect.bottom), (frame.width, height));
+            }
             assert_eq!(
                 SendMessageW(hwnd, WM_NCHITTEST, None, None).0,
                 HTTRANSPARENT as isize

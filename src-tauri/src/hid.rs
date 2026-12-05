@@ -25,6 +25,33 @@ const CONFIG_USAGE_PAGE: u16 = 0xFF00;
 const CONFIG_USAGE: u16 = 0x000E;
 const REPORT_SIZE: usize = 32;
 const RETRIES: usize = 6;
+const RESPONSE_POLLS: usize = 2;
+const RESPONSE_POLL_MS: u64 = 20;
+
+fn exchange_matching(
+    mut send: impl FnMut() -> bool,
+    mut receive: impl FnMut() -> Option<[u8; REPORT_SIZE]>,
+    matches: impl Fn(&[u8; REPORT_SIZE]) -> bool,
+    mut wait: impl FnMut(Duration),
+) -> Option<[u8; REPORT_SIZE]> {
+    for attempt in 0..RETRIES {
+        if send() {
+            // A busy/old report is polled again without resending the command.
+            // Keep the old 40ms response budget. Use the 20ms cadence verified
+            // on this receiver; 4ms polling produced unstable input reports.
+            for _ in 0..RESPONSE_POLLS {
+                wait(Duration::from_millis(RESPONSE_POLL_MS));
+                if let Some(reply) = receive() {
+                    if matches(&reply) {
+                        return Some(reply);
+                    }
+                }
+            }
+        }
+        wait(Duration::from_millis(40 * (attempt as u64 + 1)));
+    }
+    None
+}
 /// HidP_GetCaps returns HIDP_STATUS_SUCCESS (0x00110000), not STATUS_SUCCESS.
 const HIDP_STATUS_SUCCESS: i32 = 0x0011_0000;
 
@@ -43,20 +70,50 @@ impl Drop for Device {
 }
 
 impl Device {
-    /// Writes one command report and waits for a successful input report.
-    /// The device can answer 0x02 (busy), so the command is resent.
-    pub fn transact(&self, packet: &[u8; REPORT_SIZE]) -> Option<[u8; REPORT_SIZE]> {
-        for attempt in 0..RETRIES {
-            let (write_ok, read_ok, _, reply) = self.transact_raw(packet);
-            if write_ok && read_ok && reply[0] == 0x01 {
-                return Some(reply);
-            }
-            std::thread::sleep(Duration::from_millis(40 * (attempt as u64 + 1)));
+    /// The HID input-report API may return a previous successful report after
+    /// a new command is written. Let callers require a command-specific header
+    /// before accepting it; stale/mismatched reports are retried like busy.
+    pub fn transact_matching(
+        &self,
+        packet: &[u8; REPORT_SIZE],
+        matches: impl Fn(&[u8; REPORT_SIZE]) -> bool,
+    ) -> Option<[u8; REPORT_SIZE]> {
+        exchange_matching(
+            || self.send(packet),
+            || self.receive().0,
+            matches,
+            std::thread::sleep,
+        )
+    }
+
+    fn send(&self, packet: &[u8; REPORT_SIZE]) -> bool {
+        unsafe {
+            let mut written = 0u32;
+            WriteFile(
+                self.handle,
+                Some(packet.as_slice()),
+                Some(&mut written),
+                None,
+            )
+            .is_ok()
+                && written == REPORT_SIZE as u32
         }
-        None
+    }
+    fn receive(&self) -> (Option<[u8; REPORT_SIZE]>, u32) {
+        unsafe {
+            let mut reply = [0u8; REPORT_SIZE];
+            reply[0] = 0xBA;
+            let ok = HidD_GetInputReport(
+                self.handle,
+                reply.as_mut_ptr() as *mut c_void,
+                REPORT_SIZE as u32,
+            );
+            (ok.then_some(reply), GetLastError().0)
+        }
     }
 
     /// Raw diagnostic transaction: reports write/read status, last error and full buffer.
+    #[cfg(debug_assertions)]
     pub fn transact_raw(&self, packet: &[u8; REPORT_SIZE]) -> (bool, bool, u32, [u8; REPORT_SIZE]) {
         unsafe {
             let mut written = 0u32;
@@ -300,5 +357,87 @@ unsafe fn open_path(path: PCWSTR) -> Option<Device> {
         return None;
     }
 
+    // Only the exact vendor configuration collection is reopened exclusively.
+    // Never contend for another mouse collection or accept concurrent writers
+    // from the vendor driver/a second client during a settings transaction.
+    let _ = CloseHandle(handle);
+    let handle = CreateFileW(
+        path,
+        GENERIC_READ.0 | GENERIC_WRITE.0,
+        windows::Win32::Storage::FileSystem::FILE_SHARE_MODE(0),
+        None,
+        OPEN_EXISTING,
+        FILE_FLAGS_AND_ATTRIBUTES(0),
+        None,
+    )
+    .ok()?;
     Some(Device { handle })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    #[test]
+    fn ready_reports_do_not_pay_a_fixed_forty_millisecond_delay() {
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut reply = [0; REPORT_SIZE];
+        reply[0] = 1;
+        reply[1] = 1;
+        reply[2] = 81;
+        let result = exchange_matching(
+            || true,
+            || Some(reply),
+            |r| crate::protocol::battery_percent(r).is_some(),
+            |delay| elapsed.set(elapsed.get() + delay),
+        );
+        assert!(result.is_some());
+        assert!(elapsed.get() <= Duration::from_millis(20));
+    }
+    #[test]
+    fn stale_reports_are_polled_without_replaying_a_successful_write() {
+        let sends = Cell::new(0);
+        let reads = Cell::new(0);
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut fresh = [0; REPORT_SIZE];
+        fresh[..4].copy_from_slice(&[1, 24, 32, 0]);
+        let result = exchange_matching(
+            || {
+                sends.set(sends.get() + 1);
+                true
+            },
+            || {
+                reads.set(reads.get() + 1);
+                if reads.get() < 2 {
+                    Some([0; REPORT_SIZE])
+                } else {
+                    Some(fresh)
+                }
+            },
+            crate::protocol::device_info_reply,
+            |delay| elapsed.set(elapsed.get() + delay),
+        );
+        assert_eq!(result, Some(fresh));
+        assert_eq!(sends.get(), 1);
+        assert!(elapsed.get() <= Duration::from_millis(40));
+    }
+    #[test]
+    fn missing_or_wrong_command_responses_exhaust_a_bounded_retry_budget() {
+        for reply in [None, Some([1; REPORT_SIZE])] {
+            let sends = Cell::new(0);
+            let elapsed = Cell::new(Duration::ZERO);
+            assert!(exchange_matching(
+                || {
+                    sends.set(sends.get() + 1);
+                    true
+                },
+                || reply,
+                crate::protocol::device_info_reply,
+                |delay| elapsed.set(elapsed.get() + delay)
+            )
+            .is_none());
+            assert_eq!(sends.get(), 6);
+            assert!(elapsed.get() <= Duration::from_millis(1080));
+        }
+    }
 }

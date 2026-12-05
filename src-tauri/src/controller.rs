@@ -385,6 +385,21 @@ pub struct Snapshot {
     pub default_keys: Vec<String>,
     pub message: String,
 }
+// Query the independent battery command before configuration reads. A failed
+// key/DPI read does not negate a successful battery reply from this radio link.
+fn radio_snapshot(
+    read_battery: impl FnOnce() -> Option<u8>,
+    read_configuration: impl FnOnce() -> Result<Snapshot, String>,
+) -> Snapshot {
+    let battery = read_battery().filter(|value| *value <= 100);
+    let mut snapshot = read_configuration().unwrap_or_else(|error| Snapshot {
+        message: error,
+        ..Snapshot::default()
+    });
+    snapshot.connection = Some(crate::connection::Connection::Radio);
+    snapshot.battery = battery;
+    snapshot
+}
 pub struct Controller {
     pub io: Mutex<()>,
     pub saved: Mutex<Persisted>,
@@ -523,6 +538,13 @@ impl Controller {
     }
     pub fn read(&self) -> Snapshot {
         let _io = self.io.lock().unwrap();
+        self.read_locked()
+    }
+    pub fn refresh_configuration(&self) -> Option<Snapshot> {
+        let _io = self.io.try_lock().ok()?;
+        Some(self.read_locked())
+    }
+    fn read_locked(&self) -> Snapshot {
         let mut radio_replied = false;
         let result =
             if crate::connection::detect(false) == Some(crate::connection::Connection::Bluetooth) {
@@ -579,6 +601,61 @@ impl Controller {
         };
         self.update_snapshot(snapshot)
     }
+    /// Periodic battery work never reads keys/DPI and yields to settings IO.
+    pub fn refresh_battery(&self) -> Option<Snapshot> {
+        let _io = self.io.try_lock().ok()?;
+        let passive = crate::connection::detect(false);
+        let (connection, battery, message) =
+            if passive == Some(crate::connection::Connection::Bluetooth) {
+                let result = crate::battery::read();
+                let message = result
+                    .as_ref()
+                    .err()
+                    .map(|error| format!("蓝牙电量暂不可用：{error}"));
+                (passive, result.ok(), message)
+            } else {
+                match open_device() {
+                    Ok(device) => {
+                        let battery = device
+                            .transact_matching(&protocol::battery_packet(), |reply| {
+                                protocol::battery_percent(reply).is_some()
+                            })
+                            .and_then(|reply| protocol::battery_percent(&reply));
+                        (Some(crate::connection::Connection::Radio), battery, None)
+                    }
+                    Err(error) => (passive, None, Some(error)),
+                }
+            };
+        Some(self.record_battery(connection, battery, message))
+    }
+    fn record_battery(
+        &self,
+        connection: Option<crate::connection::Connection>,
+        battery: Option<u8>,
+        message: Option<String>,
+    ) -> Snapshot {
+        let previous = self.snapshot.lock().unwrap().clone();
+        let mut snapshot = if previous.connection == connection {
+            previous
+        } else {
+            if self.saved.lock().unwrap().applied_id.take().is_some() {
+                self.generation.fetch_add(1, Ordering::Relaxed);
+            }
+            Snapshot {
+                connection,
+                ..Snapshot::default()
+            }
+        };
+        snapshot.battery = battery.filter(|percent| *percent <= 100);
+        if !snapshot.connected {
+            snapshot.message = message.unwrap_or_else(|| {
+                transport_message(connection)
+                    .unwrap_or("等待核验鼠标配置")
+                    .into()
+            });
+        }
+        self.update_snapshot(snapshot)
+    }
     fn update_snapshot(&self, mut snapshot: Snapshot) -> Snapshot {
         let mut previous = self.snapshot.lock().unwrap();
         // A transport recovery must re-evaluate the same foreground target,
@@ -594,28 +671,41 @@ impl Controller {
         let device = open_device()?;
         // Link identity is independent of successful configuration readback.
         *radio_replied = true;
-        let keys = read_keys(&device)?;
-        let dpi = read_block(&device, protocol::ADDR_DPI_TABLE, 24)?;
+        Ok(radio_snapshot(
+            || {
+                device
+                    .transact_matching(&protocol::battery_packet(), |reply| {
+                        protocol::battery_percent(reply).is_some()
+                    })
+                    .and_then(|reply| protocol::battery_percent(&reply))
+            },
+            || self.read_configuration(&device),
+        ))
+    }
+    fn read_configuration(&self, device: &hid::Device) -> Result<Snapshot, String> {
+        let keys = read_keys(device)?;
+        let (dpi, index) = read_dpi_state(device)?;
         let table: Vec<u32> = dpi[..14]
             .chunks_exact(2)
             .map(|v| protocol::device_to_dpi(u16::from_le_bytes([v[0], v[1]])))
             .collect();
-        let index = read_block(&device, protocol::ADDR_DPI_INDEX, 8)?;
-        let index = u32::from_le_bytes(index[..4].try_into().unwrap());
-        let polling = read_block(&device, protocol::ADDR_POLLING, 8)?;
-        let battery = device
-            .transact(&protocol::battery_packet())
-            .map(|reply| protocol::battery_percent(&reply))
-            .filter(|value| *value <= 100);
+        let polling = read_block(device, protocol::ADDR_POLLING, 8)?;
+        let pointer_speed = platform::pointer_speed()?;
+        validate_hardware(&HardwareState {
+            keys: keys.clone(),
+            dpi: dpi[..16].to_vec(),
+            index,
+            polling: polling[..4].to_vec(),
+            pointer_speed,
+        })?;
         Ok(Snapshot {
             connected: true,
             connection: crate::connection::detect(true),
-            battery,
             dpi: table.get(index as usize).copied(),
             dpi_table: table,
             dpi_index: Some(index),
             polling: Some(protocol::polling_rate(polling[1])),
-            pointer_speed: platform::pointer_speed().ok(),
+            pointer_speed: Some(pointer_speed),
             actions: keys.iter().map(|key| actions::decode(*key)).collect(),
             keys,
             message: "MT760 已连接".into(),
@@ -735,7 +825,7 @@ impl Controller {
             || {
                 let mut errors = Vec::new();
                 if let Some(transfer) = &transfer {
-                    if let Err(error) = restore_hardware(&transfer.before) {
+                    if let Err(error) = restore_on_device(&transfer.device, &transfer.before) {
                         errors.push(error);
                     }
                 }
@@ -785,8 +875,8 @@ impl Controller {
         let revision = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         let mut snapshot = self.snapshot.lock().unwrap();
         snapshot.connected = false;
-        snapshot.connection = None;
-        snapshot.battery = None;
+        // Only configuration confirmation failed. The separately observed
+        // connection/battery remain until the next transport/battery read.
         snapshot.applied_id = None;
         snapshot.keys.clear();
         snapshot.actions.clear();
@@ -811,23 +901,23 @@ impl Controller {
                 )
             })
     }
-    pub fn taskbar_battery(&self) -> (bool, Option<u8>) {
-        let enabled = self
-            .saved
-            .lock()
-            .unwrap()
+    pub fn taskbar_battery(&self) -> Option<(bool, Option<u8>)> {
+        // The native timer must never wait behind device/persistence work.
+        // Keep the previous displayed value when either cached state is busy.
+        let saved = self.saved.try_lock().ok()?;
+        let enabled = saved
             .ui
             .as_ref()
             .is_none_or(|ui| ui.settings.taskbar_battery);
-        let snapshot = self.snapshot.lock().unwrap();
-        (
+        let snapshot = self.snapshot.try_lock().ok()?;
+        Some((
             enabled,
             if snapshot.connection.is_some() {
                 snapshot.battery
             } else {
                 None
             },
-        )
+        ))
     }
     pub fn refresh_connection(&self) -> Option<Snapshot> {
         // A passive PnP check never sends configuration packets. Skip it while
@@ -868,6 +958,7 @@ impl Controller {
             .automatic_profile(process, title, client_focused)
             .map(|p| p.id.clone())
     }
+    #[cfg(test)]
     pub fn auto_switch(
         &self,
         process: &str,
@@ -875,6 +966,31 @@ impl Controller {
         client_focused: bool,
     ) -> Result<Option<UiState>, String> {
         let _io = self.io.lock().unwrap();
+        self.auto_switch_checked(process, title, client_focused, || true)
+    }
+    pub fn auto_switch_current(
+        &self,
+        window: usize,
+        process: &str,
+        title: &str,
+        client_focused: bool,
+    ) -> (Result<Option<UiState>, String>, u64, bool) {
+        let _io = self.io.lock().unwrap();
+        let current = platform::foreground_window_id() == window
+            && (title.is_empty() || platform::foreground_title() == title);
+        let result = self.auto_switch_checked(process, title, client_focused, || current);
+        (result, self.generation.load(Ordering::Relaxed), current)
+    }
+    fn auto_switch_checked(
+        &self,
+        process: &str,
+        title: &str,
+        client_focused: bool,
+        is_current: impl FnOnce() -> bool,
+    ) -> Result<Option<UiState>, String> {
+        if !is_current() {
+            return Ok(None);
+        }
         if transport_message(self.snapshot.lock().unwrap().connection).is_some() {
             return Ok(None);
         }
@@ -908,25 +1024,49 @@ impl Controller {
     }
 }
 pub fn open_device() -> Result<hid::Device, String> {
-    let device = hid::open().ok_or("未检测到 MT760，请确认 2.4G 接收器连接")?;
+    let device =
+        hid::open().ok_or("未检测到可独占的 MT760 配置通道，请确认 2.4G 连接并退出其他驱动")?;
     device
-        .transact(&protocol::init_packet())
+        .transact_matching(&protocol::init_packet(), |reply| {
+            protocol::configuration_reply(reply) && reply[4..8] == [1, 0, 0, 0]
+        })
         .ok_or("设备初始化无应答，可能正被原厂驱动占用")?;
     std::thread::sleep(Duration::from_millis(80));
     device
-        .transact(&protocol::device_info_packet())
+        .transact_matching(&protocol::device_info_packet(), protocol::device_info_reply)
         .ok_or("设备握手失败，请先退出原厂驱动")?;
     Ok(device)
 }
 fn read_block(device: &hid::Device, address: u32, len: u8) -> Result<Vec<u8>, String> {
-    let reply = device
-        .transact(&protocol::read_packet(len, address))
-        .ok_or_else(|| format!("读取 0x{address:X} 失败/设备忙"))?;
-    Ok(protocol::payload(&reply)[..len as usize].to_vec())
+    protocol::stable_read(address, len, |packet, marker| {
+        device.transact_matching(packet, |reply| {
+            if marker {
+                protocol::device_info_reply(reply)
+            } else {
+                protocol::configuration_reply(reply)
+            }
+        })
+    })
+    .ok_or_else(|| format!("读取 0x{address:X} 未取得稳定回包，请退出其他驱动后重试"))
+}
+fn read_dpi_index(device: &hid::Device) -> Result<u32, String> {
+    let data = read_block(device, protocol::ADDR_DPI_INDEX, 8)?;
+    protocol::dpi_index(&data).ok_or_else(|| format!("DPI档位回包无效：{data:02X?}"))
+}
+fn read_dpi_state(device: &hid::Device) -> Result<(Vec<u8>, u32), String> {
+    let data = read_block(device, protocol::ADDR_DPI_TABLE, 24)?;
+    protocol::dpi_state(&data).ok_or_else(|| format!("DPI配置回包无效：{data:02X?}"))
 }
 fn write_block(device: &hid::Device, address: u32, data: &[u8]) -> Result<(), String> {
+    // A stale config-read reply must not be accepted as this write's ACK.
     device
-        .transact(&protocol::write_packet(address, data))
+        .transact_matching(&protocol::device_info_packet(), protocol::device_info_reply)
+        .ok_or("写入前同步失败，未发送配置写入")?;
+    device
+        .transact_matching(
+            &protocol::write_packet(address, data),
+            protocol::configuration_reply,
+        )
         .ok_or_else(|| format!("写入 0x{address:X} 失败/设备忙"))?;
     Ok(())
 }
@@ -987,17 +1127,15 @@ struct Transfer {
 }
 fn prepare_transfer(profile: &Profile) -> Result<Transfer, String> {
     let device = open_device()?;
+    let (dpi, index) = read_dpi_state(&device)?;
     let before = HardwareState {
         keys: read_keys(&device)?,
-        dpi: read_block(&device, protocol::ADDR_DPI_TABLE, 24)?[..16].to_vec(),
-        index: u32::from_le_bytes(
-            read_block(&device, protocol::ADDR_DPI_INDEX, 8)?[..4]
-                .try_into()
-                .unwrap(),
-        ),
+        dpi,
+        index,
         polling: read_block(&device, protocol::ADDR_POLLING, 8)?[..4].to_vec(),
         pointer_speed: platform::pointer_speed()?,
     };
+    validate_hardware(&before)?;
     let target = target_hardware(&before, profile)?;
     Ok(Transfer {
         device,
@@ -1006,7 +1144,8 @@ fn prepare_transfer(profile: &Profile) -> Result<Transfer, String> {
     })
 }
 fn target_hardware(before: &HardwareState, profile: &Profile) -> Result<HardwareState, String> {
-    if before.index >= 7 || profile.keys.len() != 11 {
+    validate_hardware(before)?;
+    if profile.keys.len() != 11 {
         return Err("设备档位或按键数量无效，未写入".into());
     }
     let mut target = before.clone();
@@ -1021,6 +1160,29 @@ fn target_hardware(before: &HardwareState, profile: &Profile) -> Result<Hardware
     target.polling[1] = protocol::polling_code(profile.polling).ok_or("报告率无效")?;
     target.pointer_speed = profile.pointer_speed;
     Ok(target)
+}
+fn validate_hardware(state: &HardwareState) -> Result<(), String> {
+    if state.keys.len() != 11
+        || state.dpi.len() != 16
+        || state.polling.len() != 4
+        || state.index >= 7
+        || !(1..=20).contains(&state.pointer_speed)
+        || protocol::polling_rate(state.polling[1]) == 0
+        || {
+            let offset = state.index as usize * 2;
+            let dpi = protocol::device_to_dpi(u16::from_le_bytes([
+                state.dpi[offset],
+                state.dpi[offset + 1],
+            ]));
+            !(protocol::DPI_LIMIT_MIN..=protocol::DPI_LIMIT_MAX).contains(&dpi)
+        }
+    {
+        return Err(format!(
+            "设备配置回包无效（DPI档位={}），未写入，请退出其他驱动后重试",
+            state.index
+        ));
+    }
+    Ok(())
 }
 fn apply_transfer(transfer: &Transfer) -> Result<(), String> {
     let Transfer {
@@ -1038,10 +1200,10 @@ fn apply_transfer(transfer: &Transfer) -> Result<(), String> {
         }
     }
     if before.dpi != target.dpi {
-        write_verified(device, protocol::ADDR_DPI_TABLE, &target.dpi, 24)?;
+        write_block(device, protocol::ADDR_DPI_TABLE, &target.dpi)?;
     }
     if before.polling != target.polling {
-        write_verified(device, protocol::ADDR_POLLING, &target.polling, 8)?;
+        write_block(device, protocol::ADDR_POLLING, &target.polling)?;
     }
     if before.pointer_speed != target.pointer_speed {
         platform::set_pointer_speed(target.pointer_speed)?;
@@ -1052,15 +1214,11 @@ fn verify_hardware(device: &hid::Device, target: &HardwareState) -> Result<(), S
     if read_keys(device)? != target.keys {
         return Err("按键回读不一致".into());
     }
-    if read_block(device, protocol::ADDR_DPI_TABLE, 24)?[..16] != target.dpi {
+    let (dpi, index) = read_dpi_state(device)?;
+    if dpi != target.dpi {
         return Err("DPI回读不一致".into());
     }
-    if u32::from_le_bytes(
-        read_block(device, protocol::ADDR_DPI_INDEX, 8)?[..4]
-            .try_into()
-            .unwrap(),
-    ) != target.index
-    {
+    if index != target.index {
         return Err("DPI档位在操作期间改变，请重试".into());
     }
     if read_block(device, protocol::ADDR_POLLING, 8)?[..4] != target.polling {
@@ -1071,51 +1229,58 @@ fn verify_hardware(device: &hid::Device, target: &HardwareState) -> Result<(), S
     }
     Ok(())
 }
+#[cfg(test)]
 fn restore_hardware(before: &HardwareState) -> Result<(), String> {
-    let mut errors = Vec::new();
     match open_device() {
-        Ok(device) => {
-            let current = read_keys(&device).ok();
-            for (index, key) in before.keys.iter().enumerate() {
-                if current.as_ref().is_some_and(|keys| keys[index] == *key) {
-                    continue;
-                }
-                if let Err(error) = write_block(
-                    &device,
-                    protocol::ADDR_KEYS + index as u32 * 4,
-                    &key_bytes(*key),
-                ) {
-                    errors.push(error);
-                }
+        Ok(device) => restore_on_device(&device, before),
+        Err(error) => match restore_pointer_speed(before.pointer_speed) {
+            Ok(()) => Err(error),
+            Err(pointer) => Err(format!("{error}；指针速度恢复失败：{pointer}")),
+        },
+    }
+}
+fn restore_pointer_speed(value: u32) -> Result<(), String> {
+    if platform::pointer_speed().is_ok_and(|current| current == value) {
+        return Ok(());
+    }
+    platform::set_pointer_speed(value).map(|_| ())
+}
+fn restore_on_device(device: &hid::Device, before: &HardwareState) -> Result<(), String> {
+    let mut errors = Vec::new();
+    {
+        let current = read_keys(device).ok();
+        for (index, key) in before.keys.iter().enumerate() {
+            if current.as_ref().is_some_and(|keys| keys[index] == *key) {
+                continue;
             }
-            if let Err(error) = write_verified(&device, protocol::ADDR_DPI_TABLE, &before.dpi, 24) {
-                errors.push(error);
-            }
-            if let Err(error) = write_verified(&device, protocol::ADDR_POLLING, &before.polling, 8)
-            {
-                errors.push(error);
-            }
-            // The physical DPI index is never guessed or silently replaced.
-            if let Err(error) = (|| {
-                if read_keys(&device)? != before.keys {
-                    return Err("按键恢复回读不一致".into());
-                }
-                if u32::from_le_bytes(
-                    read_block(&device, protocol::ADDR_DPI_INDEX, 8)?[..4]
-                        .try_into()
-                        .unwrap(),
-                ) != before.index
-                {
-                    return Err("原DPI档位已改变，未擅自覆盖".into());
-                }
-                Ok::<(), String>(())
-            })() {
+            if let Err(error) = write_block(
+                device,
+                protocol::ADDR_KEYS + index as u32 * 4,
+                &key_bytes(*key),
+            ) {
                 errors.push(error);
             }
         }
-        Err(error) => errors.push(format!("鼠标恢复失败：{error}")),
+        if let Err(error) = write_verified(device, protocol::ADDR_DPI_TABLE, &before.dpi, 24) {
+            errors.push(error);
+        }
+        if let Err(error) = write_verified(device, protocol::ADDR_POLLING, &before.polling, 8) {
+            errors.push(error);
+        }
+        // The physical DPI index is never guessed or silently replaced.
+        if let Err(error) = (|| {
+            if read_keys(device)? != before.keys {
+                return Err("按键恢复回读不一致".into());
+            }
+            if read_dpi_index(device)? != before.index {
+                return Err("原DPI档位已改变，未擅自覆盖".into());
+            }
+            Ok::<(), String>(())
+        })() {
+            errors.push(error);
+        }
     }
-    if let Err(error) = platform::set_pointer_speed(before.pointer_speed) {
+    if let Err(error) = restore_pointer_speed(before.pointer_speed) {
         errors.push(format!("指针速度恢复失败：{error}"));
     }
     if errors.is_empty() {
@@ -1329,6 +1494,66 @@ mod tests {
             .is_none());
     }
     #[test]
+    fn battery_refresh_preserves_confirmed_config_and_yields_to_device_transactions() {
+        let path =
+            std::env::temp_dir().join(format!("rapoo-battery-only-{}.json", std::process::id()));
+        let core = Controller::new(path).unwrap();
+        let _io = core.io.lock().unwrap();
+        assert!(core.refresh_battery().is_none()); // No PnP/HID work while busy.
+        core.saved.lock().unwrap().applied_id = Some("daily".into());
+        core.update_snapshot(Snapshot {
+            connected: true,
+            connection: Some(crate::connection::Connection::Radio),
+            dpi: Some(1600),
+            applied_id: Some("daily".into()),
+            keys: vec![KeyState { func: 3, value: 1 }; 11],
+            ..Snapshot::default()
+        });
+        let before = core.snapshot.lock().unwrap().clone();
+        let refreshed = core.record_battery(before.connection, Some(81), None);
+        assert_eq!(refreshed.dpi, before.dpi);
+        assert_eq!(refreshed.keys, before.keys);
+        assert_eq!(refreshed.applied_id, before.applied_id);
+        assert_eq!(refreshed.revision, before.revision);
+        assert!(refreshed.connected);
+        assert_eq!(refreshed.battery, Some(81));
+        let failed = core.record_battery(before.connection, None, None);
+        assert_eq!(failed.battery, None);
+        assert!(failed.connected);
+        let disconnected = core.record_battery(None, None, Some("disconnected".into()));
+        assert!(!disconnected.connected);
+        assert!(disconnected.keys.is_empty());
+        assert!(core.load().applied_id.is_none());
+        assert!(disconnected.revision > refreshed.revision);
+    }
+    #[test]
+    fn obsolete_foreground_request_is_rejected_before_any_device_access() {
+        let core = Controller::new(std::env::temp_dir().join(format!(
+            "rapoo-stale-foreground-{}.json",
+            std::process::id()
+        )))
+        .unwrap();
+        assert!(core
+            .auto_switch_checked("game.exe", "", false, || false)
+            .unwrap()
+            .is_none());
+        assert_eq!(core.generation.load(Ordering::Relaxed), 0);
+    }
+    #[test]
+    fn taskbar_cached_lookup_skips_busy_state_without_waiting_or_reading_hardware() {
+        let path =
+            std::env::temp_dir().join(format!("rapoo-taskbar-cached-{}.json", std::process::id()));
+        let core = Controller::new(path).unwrap();
+        assert_eq!(core.taskbar_battery(), Some((true, None)));
+        let saved = core.saved.lock().unwrap();
+        assert_eq!(core.taskbar_battery(), None);
+        drop(saved);
+        let snapshot = core.snapshot.lock().unwrap();
+        assert_eq!(core.taskbar_battery(), None);
+        drop(snapshot);
+        assert_eq!(core.taskbar_battery(), Some((true, None)));
+    }
+    #[test]
     fn taskbar_option_defaults_on_and_only_displays_available_device_battery() {
         let path =
             std::env::temp_dir().join(format!("rapoo-battery-option-{}.json", std::process::id()));
@@ -1337,22 +1562,22 @@ mod tests {
         ui.validate().unwrap();
         assert!(ui.settings.taskbar_battery);
         core.saved.lock().unwrap().ui = Some(ui);
-        assert_eq!(core.taskbar_battery(), (true, None));
+        assert_eq!(core.taskbar_battery(), Some((true, None)));
         {
             let mut s = core.snapshot.lock().unwrap();
             s.connection = Some(crate::connection::Connection::Radio);
             s.battery = Some(81);
         }
-        assert_eq!(core.taskbar_battery(), (true, Some(81)));
+        assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
         let mut saved = core.load();
         saved.ui.as_mut().unwrap().settings.taskbar_battery = false;
         let restored: Persisted =
             serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
         assert!(!restored.ui.as_ref().unwrap().settings.taskbar_battery);
         *core.saved.lock().unwrap() = restored;
-        assert_eq!(core.taskbar_battery(), (false, Some(81)));
+        assert_eq!(core.taskbar_battery(), Some((false, Some(81))));
         core.snapshot.lock().unwrap().connection = None;
-        assert_eq!(core.taskbar_battery(), (false, None));
+        assert_eq!(core.taskbar_battery(), Some((false, None)));
     }
     #[test]
     fn bluetooth_identification_does_not_claim_configuration_support_or_write_hardware() {
@@ -1423,7 +1648,7 @@ mod tests {
             battery: Some(82),
             ..Snapshot::default()
         });
-        assert_eq!(core.taskbar_battery().1, Some(82));
+        assert_eq!(core.taskbar_battery().unwrap().1, Some(82));
         assert_eq!(core.view().battery, Some(82));
         core.update_snapshot(Snapshot {
             connection: Some(crate::connection::Connection::Bluetooth),
@@ -1434,7 +1659,7 @@ mod tests {
             core.view().connection,
             Some(crate::connection::Connection::Bluetooth)
         );
-        assert_eq!(core.taskbar_battery().1, None);
+        assert_eq!(core.taskbar_battery().unwrap().1, None);
         assert_eq!(core.view().battery, None);
         assert_eq!(core.view().applied_id, None);
         assert_eq!(
@@ -1632,6 +1857,58 @@ mod tests {
         assert_eq!(before.polling[1], 4);
     }
     #[test]
+    fn invalid_device_baselines_are_rejected_before_forming_a_write_target() {
+        let mut ui = fixture();
+        ui.validate().unwrap();
+        let mut dpi = vec![0xff; 16];
+        dpi[..2].copy_from_slice(&protocol::dpi_to_device(1600).to_le_bytes());
+        let baseline = HardwareState {
+            keys: vec![KeyState { func: 3, value: 1 }; 11],
+            dpi,
+            index: 0,
+            polling: vec![0, 4, 0, 0],
+            pointer_speed: 10,
+        };
+        let target = target_hardware(&baseline, ui.active()).unwrap();
+        assert_eq!(&target.dpi[2..], &baseline.dpi[2..]);
+        for invalid in [
+            HardwareState {
+                index: 0x0302_0002,
+                ..baseline.clone()
+            },
+            HardwareState {
+                index: 7,
+                ..baseline.clone()
+            },
+            HardwareState {
+                dpi: vec![0; 16],
+                ..baseline.clone()
+            },
+            HardwareState {
+                dpi: vec![],
+                ..baseline.clone()
+            },
+            HardwareState {
+                keys: vec![],
+                ..baseline.clone()
+            },
+            HardwareState {
+                polling: vec![],
+                ..baseline.clone()
+            },
+            HardwareState {
+                polling: vec![0; 4],
+                ..baseline.clone()
+            },
+            HardwareState {
+                pointer_speed: 0,
+                ..baseline
+            },
+        ] {
+            assert!(target_hardware(&invalid, ui.active()).is_err());
+        }
+    }
+    #[test]
     fn partial_profile_failure_restores_keys_dpi_polling_pointer_together() {
         let baseline = ("old keys", 3200, 250, 12);
         for fail_at in 0..5 {
@@ -1693,6 +1970,58 @@ mod tests {
         assert_eq!(core.load().ui.unwrap().active().dpi, 2450);
     }
     #[test]
+    fn radio_battery_survives_configuration_failure_without_a_webview() {
+        let core = Controller::new(std::env::temp_dir().join(format!(
+            "rapoo-background-battery-{}.json",
+            std::process::id()
+        )))
+        .unwrap();
+        let queried = std::cell::Cell::new(false);
+        let snapshot = radio_snapshot(
+            || {
+                queried.set(true);
+                Some(81)
+            },
+            || {
+                assert!(
+                    queried.get(),
+                    "battery must be queried before key/DPI reads"
+                );
+                Err("读取 0x600 失败/设备忙".into())
+            },
+        );
+        assert!(!snapshot.connected);
+        assert!(snapshot.keys.is_empty());
+        assert!(snapshot.message.contains("0x600"));
+        core.update_snapshot(snapshot);
+        assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
+        core.invalidate_applied("配置切换失败");
+        assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
+        assert_eq!(core.view().applied_id, None);
+        // A fresh battery failure must clear the old value, even if the
+        // configuration read succeeds; no stale or invented percentage.
+        core.update_snapshot(radio_snapshot(
+            || None,
+            || {
+                Ok(Snapshot {
+                    connected: true,
+                    ..Snapshot::default()
+                })
+            },
+        ));
+        assert_eq!(core.taskbar_battery(), Some((true, None)));
+        core.update_snapshot(Snapshot::default());
+        assert_eq!(core.view().connection, None);
+        assert_eq!(core.taskbar_battery(), Some((true, None)));
+    }
+    #[test]
+    fn radio_battery_rejects_invalid_percentage_without_claiming_config_success() {
+        let snapshot = radio_snapshot(|| Some(101), || Err("配置读取失败".into()));
+        assert_eq!(snapshot.battery, None);
+        assert!(!snapshot.connected);
+        assert_eq!(snapshot.applied_id, None);
+    }
+    #[test]
     fn failed_transaction_invalidates_applied_confirmation_without_losing_settings() {
         let path = std::env::temp_dir().join(format!(
             "rapoo-cache-{}-{}.json",
@@ -1720,9 +2049,9 @@ mod tests {
         }
         core.invalidate_applied("恢复失败");
         let view = core.view();
-        assert_eq!(view.connection, None);
-        assert_eq!(view.battery, None);
-        assert_eq!(core.taskbar_battery().1, None);
+        assert_eq!(view.connection, Some(crate::connection::Connection::Radio));
+        assert_eq!(view.battery, Some(81));
+        assert_eq!(core.taskbar_battery().unwrap().1, Some(81));
         assert_eq!(core.load().applied_id, None);
         assert_eq!(
             core.load().ui.unwrap().active().performance(),

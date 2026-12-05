@@ -9,10 +9,13 @@ mod cursor_package;
 mod cursor_previews;
 mod cursor_scheme;
 mod cursor_skins;
+mod cursor_thumbnail;
 mod hid;
 mod platform;
 mod protocol;
 mod taskbar;
+#[cfg(debug_assertions)]
+mod taskbar_lifecycle;
 
 use controller::{Controller, Snapshot, StateView, UiState, NORMAL_MOUSE_KEYS};
 use std::{
@@ -143,6 +146,28 @@ fn open_window(app: &tauri::AppHandle) -> Result<(), String> {
         window.set_focus().map_err(|e| e.to_string())
     }
 }
+#[cfg(debug_assertions)]
+fn open_lifecycle_window(app: &tauri::AppHandle) -> Result<(), String> {
+    if app.get_webview_window("main").is_none() {
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+            .visible(false)
+            .build()
+            .map_err(|e| e.to_string())?;
+    }
+    let window = app
+        .get_webview_window("main")
+        .ok_or("lifecycle window missing")?;
+    window
+        .set_position(tauri::PhysicalPosition::new(-30000, -30000))
+        .map_err(|e| e.to_string())?;
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+            windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0),
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+        );
+    }
+    Ok(())
+}
 fn close_window(app: &tauri::AppHandle, core: &Controller) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
         let release = core.load().ui.is_none_or(|ui| ui.settings.release_window);
@@ -226,11 +251,21 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platform::AppInstance>) {
+    enum Completion {
+        Battery(Option<Snapshot>),
+        Configuration(Option<Snapshot>),
+        Switch {
+            sample: auto_switch::ForegroundSample,
+            result: Result<Option<UiState>, String>,
+            current: bool,
+        },
+    }
     std::thread::spawn(move || {
-        let mut battery_at = Instant::now() + Duration::from_secs(30);
-        let mut taskbar_at = Instant::now();
+        let mut work = auto_switch::BackgroundTask::new();
+        let mut battery_at = Instant::now();
+        let mut configuration_at = Instant::now();
         let mut connection_at = Instant::now();
-        let mut previous = (String::new(), String::new(), 0);
+        let mut previous = None;
         let mut title_rules = false;
         let mut preserve_client_profile = true;
         let mut fallback = auto_switch::DefaultFallback::default();
@@ -240,7 +275,58 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
         let mut retry_at: Option<Instant> = None;
         let mut last_error = String::new();
         loop {
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(completed) = work.poll() {
+                match completed {
+                    Ok(Completion::Battery(snapshot)) => {
+                        battery_at = Instant::now()
+                            + Duration::from_secs(if snapshot.is_some() { 30 } else { 1 });
+                        if let Some(snapshot) = snapshot {
+                            let _ = app.emit("device-snapshot", &snapshot);
+                        }
+                    }
+                    Ok(Completion::Configuration(snapshot)) => {
+                        configuration_at = Instant::now()
+                            + Duration::from_secs(if snapshot.is_some() { 30 } else { 1 });
+                        if let Some(snapshot) = snapshot {
+                            let _ = app.emit("device-snapshot", &snapshot);
+                        }
+                    }
+                    Ok(Completion::Switch {
+                        sample,
+                        result,
+                        current,
+                    }) => {
+                        previous = auto_switch::completed_sample(sample, current);
+                        match result {
+                            Ok(Some(_)) => {
+                                if app.get_webview_window("main").is_some() {
+                                    let _ = app.emit("state-changed", core.view());
+                                }
+                                last_error.clear();
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                if app.get_webview_window("main").is_some() {
+                                    let _ = app.emit("state-changed", core.view());
+                                }
+                                if !error.contains("编码尚未核验") {
+                                    retry_at = Some(Instant::now() + Duration::from_secs(5));
+                                }
+                                if error != last_error {
+                                    log(&error);
+                                    let _ = app.emit("native-error", &error);
+                                    last_error = error;
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        log(&error);
+                        retry_at = Some(Instant::now() + Duration::from_secs(1));
+                    }
+                }
+            }
             if instance.take_open_request() {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
@@ -263,9 +349,9 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
             let hold_client = client_focused && preserve_client_profile;
             if hold_client {
                 // Re-evaluate after editing even when returning to the same
-                // external window and title. Battery polling continues below.
+                // external window and title. Battery polling is independent.
                 window_id = usize::MAX;
-                previous = (String::new(), String::new(), u64::MAX);
+                previous = None;
                 retry_at = None;
             } else if window_id != current_window {
                 process = platform::foreground().unwrap_or_default();
@@ -285,38 +371,45 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
             };
             let target_ready =
                 fallback.ready(target.as_deref(), preserve_client_profile, Instant::now());
+            let sample = auto_switch::ForegroundSample {
+                process: process.clone(),
+                title: title.clone(),
+                revision: generation,
+                window: current_window,
+            };
             if !hold_client
+                && !work.busy()
                 && target_ready
-                && (previous.0 != process
-                    || previous.1 != title
-                    || previous.2 != generation
+                && (previous.as_ref() != Some(&sample)
                     || retry_at.is_some_and(|at| Instant::now() >= at))
             {
-                previous = (process.clone(), title.clone(), generation);
                 retry_at = None;
-                match core.auto_switch(&process, &title, client_focused) {
-                    Ok(Some(_ui)) => {
-                        if app.get_webview_window("main").is_some() {
-                            let _ = app.emit("state-changed", core.view());
-                        }
-                        previous.2 = core.generation.load(Ordering::Relaxed);
-                        last_error.clear();
+                let mut sample = sample;
+                let device_core = core.clone();
+                work.start(move || {
+                    let (result, revision, current) = device_core.auto_switch_current(
+                        current_window,
+                        &sample.process,
+                        &sample.title,
+                        client_focused,
+                    );
+                    sample.revision = revision;
+                    Completion::Switch {
+                        sample,
+                        result,
+                        current,
                     }
-                    Ok(None) => {}
-                    Err(error) => {
-                        if app.get_webview_window("main").is_some() {
-                            let _ = app.emit("state-changed", core.view());
-                        }
-                        if !error.contains("编码尚未核验") {
-                            retry_at = Some(Instant::now() + Duration::from_secs(5));
-                        }
-                        if error != last_error {
-                            log(&error);
-                            let _ = app.emit("native-error", &error);
-                            last_error = error;
-                        }
-                    }
-                }
+                });
+            }
+            if !work.busy() && Instant::now() >= battery_at {
+                let device_core = core.clone();
+                work.start(move || Completion::Battery(device_core.refresh_battery()));
+            }
+            // Full audits remain available for physical DPI/external changes,
+            // but run only in an idle worker slot, after switching and battery.
+            if !work.busy() && Instant::now() >= configuration_at {
+                let device_core = core.clone();
+                work.start(move || Completion::Configuration(device_core.refresh_configuration()));
             }
             if Instant::now() >= connection_at {
                 if let Some(snapshot) = core.refresh_connection() {
@@ -326,26 +419,6 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                     let _ = app.emit("device-snapshot", &snapshot);
                 }
                 connection_at = Instant::now() + Duration::from_secs(3);
-            }
-            if Instant::now() >= battery_at {
-                let snapshot = core.read();
-                if snapshot.connected && retry_at.is_some() {
-                    retry_at = Some(Instant::now());
-                }
-                let _ = app.emit("device-snapshot", &snapshot);
-                battery_at = Instant::now() + Duration::from_secs(30);
-            }
-            if Instant::now() >= taskbar_at {
-                let (enabled, battery) = core.taskbar_battery();
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    if let Some(error) = taskbar::refresh(enabled, battery) {
-                        let message = format!("任务栏电量显示未完成：{error}");
-                        log(&message);
-                        let _ = handle.emit("native-error", message);
-                    }
-                });
-                taskbar_at = Instant::now() + Duration::from_secs(1);
             }
         }
     });
@@ -412,6 +485,78 @@ fn restore_normal_default(app_data: std::path::PathBuf) -> Result<serde_json::Va
 }
 
 fn main() {
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--configuration-read-check") {
+        let result = (|| -> Result<Vec<Snapshot>, String> {
+            let _instance =
+                platform::single_instance()?.ok_or("请从托盘退出运行中的客户端后再验证")?;
+            let core = Controller::new(
+                std::path::PathBuf::from("artifacts")
+                    .join(format!("read-only-unused-{}.json", std::process::id())),
+            )?;
+            let mut samples = Vec::new();
+            for _ in 0..3 {
+                let snapshot = core.read();
+                let valid = snapshot.connected
+                    && snapshot.keys.len() == 11
+                    && snapshot.dpi.is_some()
+                    && snapshot.dpi_index.is_some_and(|index| index < 7)
+                    && snapshot
+                        .polling
+                        .is_some_and(|rate| [125, 250, 500, 1000].contains(&rate));
+                samples.push(snapshot);
+                if !valid {
+                    return Err(serde_json::to_string(&samples).unwrap());
+                }
+            }
+            Ok(samples)
+        })();
+        let _ = std::fs::create_dir_all("artifacts");
+        let _=std::fs::write("artifacts/configuration-read-check.json",serde_json::to_vec_pretty(
+            &serde_json::json!({"ok":result.is_ok(),"samples":result.as_ref().ok(),"error":result.as_ref().err(),"deviceSettingsWritten":false})
+        ).unwrap());
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--radio-report-smoke") {
+        let mut samples = Vec::new();
+        if let Some(device) = hid::open() {
+            for (name, packet) in [
+                ("init", protocol::init_packet()),
+                ("info", protocol::device_info_packet()),
+                ("battery", protocol::battery_packet()),
+                ("keys0", protocol::read_packet(24, protocol::ADDR_KEYS)),
+                ("keys1", protocol::read_packet(24, protocol::ADDR_KEYS + 24)),
+                (
+                    "dpi-index",
+                    protocol::read_packet(8, protocol::ADDR_DPI_INDEX),
+                ),
+                ("battery-end", protocol::battery_packet()),
+            ] {
+                for attempt in 0..3 {
+                    let (write, read, error, reply) = device.transact_raw(&packet);
+                    samples.push(serde_json::json!({"name":name,"attempt":attempt,"write":write,"read":read,"error":error,"reply":reply}));
+                    std::thread::sleep(Duration::from_millis(120));
+                }
+            }
+        }
+        let _ = std::fs::create_dir_all("artifacts");
+        let _ = std::fs::write(
+            "artifacts/radio-report-trace.json",
+            serde_json::to_vec_pretty(&samples).unwrap(),
+        );
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--taskbar-radio-smoke") {
+        taskbar_lifecycle::run_radio();
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--taskbar-lifecycle-smoke") {
+        taskbar_lifecycle::run();
+        return;
+    }
     if std::env::args().any(|argument| argument == "--bluetooth-battery") {
         let result = crate::battery::read();
         let _ = std::fs::create_dir_all("artifacts");
@@ -518,6 +663,17 @@ fn main() {
             app.manage(Arc::new(cursor_skins::Downloads::default()));
             app.manage(Arc::new(cursor_previews::PreviewCache::default()));
             tray(app)?;
+            let display_core = core.clone();
+            let display_app = app.handle().clone();
+            taskbar::start(
+                move || display_core.taskbar_battery(),
+                move |error| {
+                    let message = format!("任务栏电量显示未完成：{error}");
+                    log(&message);
+                    let _ = display_app.emit("native-error", message);
+                },
+            )
+            .map_err(std::io::Error::other)?;
             background(app.handle().clone(), core, instance.clone());
             if !background_start {
                 open_window(app.handle()).map_err(std::io::Error::other)?;
@@ -560,6 +716,9 @@ fn main() {
         .build(tauri::generate_context!());
     match result {
         Ok(app) => app.run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                taskbar::stop();
+            }
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
                 if code.is_none() {
                     api.prevent_exit();

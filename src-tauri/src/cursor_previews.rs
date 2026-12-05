@@ -201,6 +201,46 @@ fn get_or_fetch(
 }
 
 struct Internet(*mut c_void);
+fn thumbnail_or_fetch(
+    folder: &Path,
+    url: &str,
+    release: &str,
+    force: bool,
+    fetch: impl FnOnce(&mut fs::File) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    let key = cache_key(url, &format!("{release}\nthumbnail-v1"));
+    let existing = cached_file(folder, &key);
+    if !force {
+        if let Some(path) = &existing {
+            return Ok(path.clone());
+        }
+    }
+    let original = get_or_fetch(folder, url, release, force, fetch)?;
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let partial = folder.join(format!("{key}.{}.{nonce}.part", std::process::id()));
+    let result = (|| {
+        let bytes = crate::cursor_thumbnail::encode(&original)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)
+            .map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        let destination = folder.join(format!("{key}.webp"));
+        fs::rename(&partial, &destination).map_err(|e| e.to_string())?;
+        prune(folder, &destination);
+        Ok(destination)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    result.or_else(|error| existing.ok_or(error))
+}
 impl Internet {
     fn new(handle: *mut c_void) -> Result<Self, String> {
         if handle.is_null() {
@@ -333,7 +373,7 @@ pub async fn cursor_skin_preview(
         .clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = gate.lock().map_err(|_| "预览缓存状态异常")?;
-        let path = get_or_fetch(&folder, &url, &release, force.unwrap_or(false), |file| {
+        let path = thumbnail_or_fetch(&folder, &url, &release, force.unwrap_or(false), |file| {
             fetch_image(&url, file)
         })?;
         let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -355,6 +395,44 @@ pub async fn cursor_skin_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn thumbnail_cache_migrates_original_offline_and_bounds_dimensions() {
+        let root = std::env::temp_dir().join(format!(
+            "rapoo-thumbnail-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let url = "https://github.com/test/thumbnail";
+        let release = "v1";
+        let png = resvg::tiny_skia::Pixmap::new(1600, 1000)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        let original = root.join(format!("{}.png", cache_key(url, release)));
+        fs::write(&original, png).unwrap();
+        let thumb = thumbnail_or_fetch(&root, url, release, false, |_| {
+            panic!("existing original must migrate without network")
+        })
+        .unwrap();
+        assert_eq!(thumb.extension().unwrap(), "webp");
+        let decoded = image::open(&thumb).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (640, 400));
+        assert!(fs::metadata(&thumb).unwrap().len() < fs::metadata(&original).unwrap().len());
+        fs::remove_file(&original).unwrap();
+        assert_eq!(
+            thumbnail_or_fetch(&root, url, release, false, |_| panic!(
+                "thumbnail must not need the original or network"
+            ))
+            .unwrap(),
+            thumb
+        );
+        fs::remove_file(thumb).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
     #[test]
     #[ignore = "Read-only upstream preview download; requires RAPOO_PREVIEW_NETWORK_TEST=1"]
     fn upstream_preview_download_then_offline_cache_hit() {

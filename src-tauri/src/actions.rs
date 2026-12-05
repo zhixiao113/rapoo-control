@@ -8,7 +8,7 @@ pub struct KeyState {
 
 const MODIFIERS: [(&str, u16); 4] = [("Ctrl", 1), ("Shift", 2), ("Alt", 4), ("Win", 8)];
 
-// Vendor name table 0x4a2140 and serializer 0x531e60; see ACTION-CODING.md.
+// Known device actions; unknown values are preserved by the raw codec.
 const BASIC_ACTIONS: [(&str, u16, u16); 19] = [
     ("disabled", 7, 0),
     ("left", 3, 1),
@@ -106,7 +106,7 @@ pub fn encode(action: &str) -> Result<KeyState, String> {
             }
             mask |= bit;
         }
-        // Vendor serializer 0x532333: [2, 0, modifier mask, HID usage].
+        // Modifier combinations store the mask before the HID usage.
         return Ok(KeyState {
             func: 2,
             value: mask | (usage << 8),

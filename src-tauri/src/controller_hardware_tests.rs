@@ -42,6 +42,79 @@ fn assert_profile(core: &Controller, id: &str, expected: (u32, u32, u32), keys: 
 }
 
 #[test]
+#[ignore = "Temporarily writes one side key and active DPI; requires RAPOO_HARDWARE_TEST=1 and all clients exited"]
+fn native_side_key_and_dpi_roundtrip_restores_complete_baseline() {
+    assert_eq!(std::env::var("RAPOO_HARDWARE_TEST").as_deref(), Ok("1"));
+    let _instance = platform::single_instance()
+        .unwrap()
+        .expect("Exit the client first");
+    let profile = Profile {
+        id: "hardware-check".into(),
+        name: "Hardware check".into(),
+        image: String::new(),
+        processes: vec![],
+        application_names: Default::default(),
+        websites: vec![],
+        keys: vec!["unknown".into(); 11],
+        dpi: 1600,
+        polling: 125,
+        pointer_speed: 10,
+    };
+    let prepare_at = std::time::Instant::now();
+    let mut transfer =
+        prepare_transfer(&profile).expect("Invalid baseline; no test settings written");
+    let prepare_ms = prepare_at.elapsed().as_millis();
+    transfer.target = transfer.before.clone();
+    transfer.target.keys[5] = actions::encode("F8").unwrap();
+    let offset = transfer.before.index as usize * 2;
+    let old_dpi = protocol::device_to_dpi(u16::from_le_bytes([
+        transfer.before.dpi[offset],
+        transfer.before.dpi[offset + 1],
+    ]));
+    let test_dpi = if old_dpi < protocol::DPI_LIMIT_MAX {
+        old_dpi + 50
+    } else {
+        old_dpi - 50
+    };
+    transfer.target.dpi[offset..offset + 2]
+        .copy_from_slice(&protocol::dpi_to_device(test_dpi).to_le_bytes());
+    let mut restore = RestoreGuard {
+        baseline: transfer.before.clone(),
+        armed: true,
+    };
+    let apply_at = std::time::Instant::now();
+    let mut apply_ms = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        apply_transfer(&transfer).unwrap();
+        apply_ms = Some(apply_at.elapsed().as_millis());
+        verify_hardware(&transfer.device, &transfer.target).unwrap();
+    }));
+    drop(transfer); // Release exclusive handle before the guard reopens it.
+    let restore_at = std::time::Instant::now();
+    let restored = restore.restore();
+    let restore_ms = restore_at.elapsed().as_millis();
+    let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    fs::write(
+        artifacts.join("native-key-dpi-roundtrip.json"),
+        serde_json::to_vec_pretty(
+            &serde_json::json!({"passed":result.is_ok() && restored.is_ok(),"writeReadbackPassed":result.is_ok(),"deviceRestored":restored.is_ok(),
+            "restoreError":restored.as_ref().err(),"testKey":"F8","testDpi":test_dpi,
+            "baselineDpi":old_dpi,"userSettingsModified":false,"prepareMs":prepare_ms,"applyAndVerifyMs":apply_ms,"restoreMs":restore_ms}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    restored.expect("Complete baseline restore failed");
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[test]
 #[ignore = "Writes real MT760 settings temporarily; requires RAPOO_HARDWARE_TEST=1 and all clients exited"]
 fn native_profile_performance_roundtrip_and_persistence_rollback() {
     assert_eq!(std::env::var("RAPOO_HARDWARE_TEST").as_deref(), Ok("1"));
