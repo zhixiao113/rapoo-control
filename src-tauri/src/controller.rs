@@ -606,6 +606,7 @@ pub struct Controller {
     binding: Mutex<Option<BindingStatus>>,
     notices: Mutex<crate::switch_notice::Queue>,
     low_battery: Mutex<crate::low_battery::Reminder>,
+    battery_display: Mutex<crate::battery_status::DisplayCache>,
     path: PathBuf,
 }
 impl Controller {
@@ -675,6 +676,7 @@ impl Controller {
             binding: Mutex::new(None),
             notices: Mutex::new(Default::default()),
             low_battery: Mutex::new(Default::default()),
+            battery_display: Mutex::new(Default::default()),
             path,
         })
     }
@@ -761,6 +763,7 @@ impl Controller {
         if self.updating.load(Ordering::SeqCst) {
             return None;
         }
+        self.battery_display.lock().unwrap().clear();
         self.invalidate_applied("设备连接或电源状态发生变化");
         // Read first, then the ordinary foreground worker reconciles the latest
         // target (or the manually locked profile). Never persist a stale cache.
@@ -879,6 +882,11 @@ impl Controller {
         self.update_snapshot(snapshot)
     }
     fn update_snapshot(&self, mut snapshot: Snapshot) -> Snapshot {
+        self.battery_display.lock().unwrap().observe(
+            snapshot.connection,
+            snapshot.battery,
+            std::time::Instant::now(),
+        );
         let mut previous = self.snapshot.lock().unwrap();
         // A transport recovery must re-evaluate the same foreground target,
         // even if both the old and new applied_id are already None.
@@ -1186,15 +1194,14 @@ impl Controller {
             .ui
             .as_ref()
             .is_none_or(|ui| ui.settings.taskbar_battery);
-        let snapshot = self.snapshot.try_lock().ok()?;
-        Some((
-            enabled,
-            if snapshot.connection.is_some() {
-                snapshot.battery
-            } else {
-                None
-            },
-        ))
+        let cache = self.battery_display.try_lock().ok()?;
+        Some((enabled, cache.value(std::time::Instant::now())))
+    }
+    /// Synthetic reads for the isolated debug lifecycle runner only. It never
+    /// opens the production settings file or sends a packet to the mouse.
+    #[cfg(debug_assertions)]
+    pub(crate) fn taskbar_fixture_sample(&self, percent: Option<u8>) {
+        self.record_battery(Some(crate::connection::Connection::Radio), percent, None);
     }
     pub fn refresh_connection(&self) -> Option<Snapshot> {
         // A passive PnP check never sends configuration packets. Skip it while
@@ -1215,6 +1222,7 @@ impl Controller {
             .into();
         // Release snapshot before acquiring saved; all writers hold IO first.
         drop(snapshot);
+        self.battery_display.lock().unwrap().clear();
         self.saved.lock().unwrap().applied_id = None;
         let revision = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         let mut snapshot = self.snapshot.lock().unwrap();
@@ -2280,6 +2288,30 @@ mod tests {
             .is_none());
     }
     #[test]
+    fn taskbar_percentage_survives_transient_battery_and_configuration_failures() {
+        let core = Controller::new(
+            std::env::temp_dir().join(format!("rapoo-taskbar-cache-{}.json", std::process::id())),
+        )
+        .unwrap();
+        let radio = Some(crate::connection::Connection::Radio);
+        core.record_battery(radio, Some(81), None);
+        assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
+        core.record_battery(radio, None, Some("鼠标暂未响应".into()));
+        assert_eq!(
+            core.taskbar_battery(),
+            Some((true, Some(81))),
+            "one missing battery reply must not erase the independent taskbar reading"
+        );
+        core.update_snapshot(Snapshot {
+            connection: radio,
+            message: "配置核验失败".into(),
+            ..Snapshot::default()
+        });
+        assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
+        core.record_battery(radio, Some(80), None);
+        assert_eq!(core.taskbar_battery(), Some((true, Some(80))));
+    }
+    #[test]
     fn battery_refresh_preserves_confirmed_config_and_yields_to_device_transactions() {
         let path =
             std::env::temp_dir().join(format!("rapoo-battery-only-{}.json", std::process::id()));
@@ -2355,8 +2387,15 @@ mod tests {
         assert_eq!(core.taskbar_battery(), None);
         drop(saved);
         let snapshot = core.snapshot.lock().unwrap();
-        assert_eq!(core.taskbar_battery(), None);
+        assert_eq!(
+            core.taskbar_battery(),
+            Some((true, None)),
+            "configuration snapshot contention must not block the battery module"
+        );
         drop(snapshot);
+        let cache = core.battery_display.lock().unwrap();
+        assert_eq!(core.taskbar_battery(), None);
+        drop(cache);
         assert_eq!(core.taskbar_battery(), Some((true, None)));
     }
     #[test]
@@ -2369,11 +2408,7 @@ mod tests {
         assert!(ui.settings.taskbar_battery);
         core.saved.lock().unwrap().ui = Some(ui);
         assert_eq!(core.taskbar_battery(), Some((true, None)));
-        {
-            let mut s = core.snapshot.lock().unwrap();
-            s.connection = Some(crate::connection::Connection::Radio);
-            s.battery = Some(81);
-        }
+        core.record_battery(Some(crate::connection::Connection::Radio), Some(81), None);
         assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
         let mut saved = core.load();
         saved.ui.as_mut().unwrap().settings.taskbar_battery = false;
@@ -2382,7 +2417,7 @@ mod tests {
         assert!(!restored.ui.as_ref().unwrap().settings.taskbar_battery);
         *core.saved.lock().unwrap() = restored;
         assert_eq!(core.taskbar_battery(), Some((false, Some(81))));
-        core.snapshot.lock().unwrap().connection = None;
+        core.battery_display.lock().unwrap().clear();
         assert_eq!(core.taskbar_battery(), Some((false, None)));
     }
     #[test]
@@ -2804,8 +2839,8 @@ mod tests {
         core.invalidate_applied("配置切换失败");
         assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
         assert_eq!(core.view().applied_id, None);
-        // A fresh battery failure must clear the old value, even if the
-        // configuration read succeeds; no stale or invented percentage.
+        // Raw snapshots report unknown immediately. The separate taskbar cache
+        // may retain a recent verified radio value for at most 90 seconds.
         core.update_snapshot(radio_snapshot(
             || None,
             || {
@@ -2815,10 +2850,11 @@ mod tests {
                 })
             },
         ));
-        assert_eq!(core.taskbar_battery(), Some((true, None)));
+        assert_eq!(core.view().battery, None);
+        assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
         core.update_snapshot(Snapshot::default());
         assert_eq!(core.view().connection, None);
-        assert_eq!(core.taskbar_battery(), Some((true, None)));
+        assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
     }
     #[test]
     fn radio_battery_rejects_invalid_percentage_without_claiming_config_success() {
@@ -2853,6 +2889,7 @@ mod tests {
             snapshot.battery = Some(81);
             snapshot.dpi = Some(2450);
         }
+        core.record_battery(Some(crate::connection::Connection::Radio), Some(81), None);
         core.invalidate_applied("恢复失败");
         let view = core.view();
         assert_eq!(view.connection, Some(crate::connection::Connection::Radio));

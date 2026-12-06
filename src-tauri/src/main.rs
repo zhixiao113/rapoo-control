@@ -3,6 +3,7 @@ mod actions;
 mod applications;
 mod auto_switch;
 mod battery;
+mod battery_status;
 mod bindings;
 mod connection;
 mod controller;
@@ -328,7 +329,7 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
     std::thread::spawn(move || {
         let mut work = auto_switch::BackgroundTask::new();
         let mut recovery = auto_switch::RecoveryGate::new(platform::device_epoch());
-        let mut battery_at = Instant::now();
+        let mut battery_poll = battery_status::Poll::new(Instant::now());
         let mut configuration_at = Instant::now();
         let mut connection_at = Instant::now();
         let mut previous = None;
@@ -360,7 +361,7 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                     Ok(Completion::Connection(snapshot)) => {
                         connection_at = Instant::now() + Duration::from_secs(3);
                         if let Some(snapshot) = snapshot {
-                            battery_at = Instant::now();
+                            battery_poll.request(Instant::now());
                             configuration_at = Instant::now();
                             let _ = app.emit("device-snapshot", &snapshot);
                         }
@@ -377,15 +378,17 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                             window_id = usize::MAX;
                             retry_at = None;
                             let delay = Duration::from_secs(if ready { 30 } else { 5 });
-                            battery_at = Instant::now() + delay;
+                            battery_poll.complete(Some(snapshot.battery), Instant::now());
                             configuration_at = Instant::now() + delay;
                             connection_at = Instant::now();
                             let _ = app.emit("device-snapshot", &snapshot);
                         }
                     }
                     Ok(Completion::Battery(snapshot)) => {
-                        battery_at = Instant::now()
-                            + Duration::from_secs(if snapshot.is_some() { 30 } else { 1 });
+                        battery_poll.complete(
+                            snapshot.as_ref().map(|snapshot| snapshot.battery),
+                            Instant::now(),
+                        );
                         if let Some(snapshot) = snapshot {
                             let _ = app.emit("device-snapshot", &snapshot);
                         }
@@ -443,6 +446,12 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                         snapshot: device_core.recover_after_wake(),
                     });
                 }
+            }
+            // Give a due battery query the next serial IO slot before choosing
+            // another profile. Continuous focus changes must not starve it.
+            if !work.busy() && !recovery.pending() && battery_poll.due(Instant::now()) {
+                let device_core = core.clone();
+                work.start(move || Completion::Battery(device_core.refresh_battery()));
             }
             if instance.take_open_request() {
                 let handle = app.clone();
@@ -540,10 +549,6 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                         current,
                     }
                 });
-            }
-            if !work.busy() && !recovery.pending() && Instant::now() >= battery_at {
-                let device_core = core.clone();
-                work.start(move || Completion::Battery(device_core.refresh_battery()));
             }
             // Full audits remain available for physical DPI/external changes,
             // but run only in an idle worker slot, after switching and battery.

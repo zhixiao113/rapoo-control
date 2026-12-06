@@ -30,5 +30,6 @@ const manifest={builtAt:new Date().toISOString(),version,exe:await hash(destinat
 Object.assign(manifest,{bindingsFrontend:await hash('src/application-bindings.js'),bindingsBackend:await hash('src-tauri/src/bindings.rs'),processTreeBackend:await hash('src-tauri/src/process_tree.rs'),foregroundBackend:await hash('src-tauri/src/platform.rs'),autoSwitchBackend:await hash('src-tauri/src/auto_switch.rs')});
 Object.assign(manifest,{switchNoticeBackend:await hash('src-tauri/src/switch_notice.rs'),switchPopupBackend:await hash('src-tauri/src/switch_popup.rs')});
 Object.assign(manifest,{lowBatteryBackend:await hash('src-tauri/src/low_battery.rs')});
+Object.assign(manifest,{batteryStatusBackend:await hash('src-tauri/src/battery_status.rs')});
 await writeFile(path.join(root,standalone||staged?`artifacts/native-build-${version}.json`:'artifacts/native-build.json'),JSON.stringify(manifest,null,2));
 console.log(`Built ${destination}\nSHA256 ${manifest.exe}`);
