@@ -260,3 +260,20 @@ html[data-busy] .status-bar { background: #edf4ff; }
 .binding-overview dd { margin: 0; overflow-wrap: anywhere; }
 .battery-threshold { width: 110px; flex: 0 0 110px; }
 .native-settings + .settings-card, .process-preview + .settings-card { margin-top: 22px; }
+
+/* 侧边栏收起：仅宽屏（≥621px）生效；窄屏横向布局忽略收起态 */
+.sidebar { transition: width .18s ease, padding .18s ease; }
+.sidebar-toggle .icon { transition: transform .18s ease; }
+@media (min-width:621px) {
+  .sidebar-collapsed { width: 68px; padding-left: 10px; padding-right: 10px; }
+  .sidebar-collapsed .brand { padding: 0; justify-content: center; }
+  .sidebar-collapsed .brand > div { display: none; }
+  .sidebar-collapsed .device { justify-content: center; padding: 10px 0; }
+  .sidebar-collapsed .device > div, .sidebar-collapsed .device-dot { display: none; }
+  .sidebar-collapsed .nav-caption { display: none; }
+  .sidebar-collapsed .nav-item { justify-content: center; gap: 0; padding: 12px 0; }
+  .sidebar-collapsed .nav-item span { display: none; }
+  .sidebar-collapsed .nav-item.active:after { display: none; }
+  .sidebar-collapsed .battery-card, .sidebar-collapsed .sidebar-version { display: none; }
+  .sidebar-collapsed .sidebar-toggle .icon { transform: scaleX(-1); }
+}

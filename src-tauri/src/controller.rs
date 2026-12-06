@@ -108,6 +108,8 @@ pub struct Settings {
     pub preserve_client_profile: bool,
     #[serde(default = "enabled_by_default")]
     pub taskbar_battery: bool,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
 }
 fn enabled_by_default() -> bool {
     true

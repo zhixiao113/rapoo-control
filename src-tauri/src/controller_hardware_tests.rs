@@ -188,6 +188,7 @@ fn native_profile_performance_roundtrip_and_persistence_rollback() {
                 low_battery_threshold: 20,
                 preserve_client_profile: true,
                 taskbar_battery: true,
+                sidebar_collapsed: false,
             },
             profiles: vec![base, second],
         };

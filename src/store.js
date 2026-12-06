@@ -59,7 +59,7 @@ export function connectionPresentation(snapshot, native = true) {
 }
 export function createState() {
   return { version: 3, activeId: 'daily', ...DEFAULT_PERFORMANCE,
-    settings: { releaseWindow: true, startAtLogin: false, autoSwitch: true, launcherUsesDefault: false, switchNotification: true, lowBatteryNotification: true, lowBatteryThreshold: 20, preserveClientProfile: true, taskbarBattery: true },
+    settings: { releaseWindow: true, startAtLogin: false, autoSwitch: true, launcherUsesDefault: false, switchNotification: true, lowBatteryNotification: true, lowBatteryThreshold: 20, preserveClientProfile: true, taskbarBattery: true, sidebarCollapsed: false },
     profiles: [{ ...createProfile('daily', '默认配置'), keys: [...NORMAL_MOUSE_KEYS] }, createProfile('creative', '游戏配置'), createProfile('focus', '专注模式')],
   };
 }
