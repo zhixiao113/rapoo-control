@@ -59,7 +59,7 @@ export function connectionPresentation(snapshot, native = true) {
 }
 export function createState() {
   return { version: 3, activeId: 'daily', ...DEFAULT_PERFORMANCE,
-    settings: { releaseWindow: true, startAtLogin: false, autoSwitch: true, launcherUsesDefault: false, switchNotification: true, preserveClientProfile: true, taskbarBattery: true },
+    settings: { releaseWindow: true, startAtLogin: false, autoSwitch: true, launcherUsesDefault: false, switchNotification: true, lowBatteryNotification: true, lowBatteryThreshold: 20, preserveClientProfile: true, taskbarBattery: true },
     profiles: [{ ...createProfile('daily', '默认配置'), keys: [...NORMAL_MOUSE_KEYS] }, createProfile('creative', '游戏配置'), createProfile('focus', '专注模式')],
   };
 }
@@ -117,7 +117,10 @@ export function validateState(value) {
   if (!ids.has(value.activeId)) throw new Error('当前配置不存在。');
   const selected = profiles.find(profile => profile.id === value.activeId);
   const defaults = createState().settings;
-  const settings = Object.fromEntries(Object.keys(defaults).map(key => [key, typeof value.settings?.[key] === 'boolean' ? value.settings[key] : defaults[key]]));
+  const settings = Object.fromEntries(Object.keys(defaults).filter(key => typeof defaults[key] === 'boolean').map(key => [key, typeof value.settings?.[key] === 'boolean' ? value.settings[key] : defaults[key]]));
+  const threshold = value.settings?.lowBatteryThreshold ?? defaults.lowBatteryThreshold;
+  if (!Number.isInteger(threshold) || threshold < 5 || threshold > 50 || threshold % 5 !== 0) throw new Error('低电量提醒阈值需为 5–50%，步长 5%。');
+  settings.lowBatteryThreshold = threshold;
   return { version: 3, activeId: value.activeId, dpi: selected.dpi, polling: selected.polling, pointerSpeed: selected.pointerSpeed, settings, profiles };
 }
 export function switchProfile(state, id) {

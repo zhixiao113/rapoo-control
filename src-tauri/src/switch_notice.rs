@@ -1,8 +1,28 @@
 //! Runtime-only switch outcomes. The GUI consumes only the most recent result.
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Switch,
+    Battery,
+}
+#[derive(Clone, Copy)]
+pub struct Policy {
+    pub switches: bool,
+    pub battery: bool,
+}
+impl Policy {
+    pub fn allows(self, notice: &Notice) -> bool {
+        match notice.kind {
+            Kind::Switch => self.switches,
+            Kind::Battery => self.battery,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
+    pub kind: Kind,
     /// Full sentence kept for logs and compatibility checks.
     pub text: String,
     /// Profile the switch targeted.
@@ -10,6 +30,17 @@ pub struct Notice {
     /// Failure reason, present only when `failed` is true.
     pub detail: Option<String>,
     pub failed: bool,
+}
+impl Notice {
+    pub fn battery(percent: u8) -> Self {
+        Self {
+            kind: Kind::Battery,
+            text: format!("MT760 电量不足：{percent}%"),
+            name: format!("MT760 剩余 {percent}%"),
+            detail: None,
+            failed: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -20,6 +51,7 @@ pub struct Queue {
 impl Queue {
     pub fn record(&mut self, name: &str, error: Option<&str>, now: Instant) {
         let notice = Notice {
+            kind: Kind::Switch,
             text: match error {
                 Some(error) => format!("切换至「{name}」失败：{error}"),
                 None => format!("已切换至：{name}"),

@@ -184,6 +184,8 @@ fn native_profile_performance_roundtrip_and_persistence_rollback() {
                 auto_switch: true,
                 launcher_uses_default: false,
                 switch_notification: true,
+                low_battery_notification: true,
+                low_battery_threshold: 20,
                 preserve_client_profile: true,
                 taskbar_battery: true,
             },

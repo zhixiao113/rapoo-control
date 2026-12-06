@@ -213,6 +213,9 @@ function bindingOverview() {
   const phase = {active:'已生效',pending:'等待切换',switching:'正在切换',error:'切换未完成',disabled:'已关闭',held:'保留当前配置',locked:'已临时锁定',unavailable:'等待 2.4G 配置通道',unknown:'无法识别前台应用'}[status?.phase] || '等待前台应用';
   return `<section class="surface binding-overview" aria-label="应用自动切换状态"><div><h2>应用自动切换</h2><span>${esc(phase)}</span></div>${status ? `<dl><dt>匹配应用</dt><dd title="${esc(status.path || '')}">${esc(status.application || '未知应用')}</dd><dt>匹配配置</dt><dd>${esc(status.profileName)}</dd><dt>匹配方式</dt><dd>${esc(status.rule)}</dd><dt>当前配置</dt><dd>${esc(active().name)}</dd></dl>` : '<p>进入已绑定的应用后，这里会显示匹配结果。</p>'}</section>`;
 }
+function batterySettings() {
+  return `<section class="surface settings-card"><h2>电量提醒</h2>${settingRow('lowBatteryNotification', '低电量提醒', '达到阈值时提醒一次；电量恢复后再次降低才会重新提醒，短暂断连不会重复提醒。')}<div class="setting-row"><div><h3><label for="battery-threshold">提醒阈值</label></h3><p>低于或等于此电量时，在右下角显示提醒。</p></div><select id="battery-threshold" class="text-input battery-threshold" ${state.settings.lowBatteryNotification ? '' : 'disabled'}>${Array.from({ length: 10 }, (_, index) => (index + 1) * 5).map(value => `<option value="${value}" ${state.settings.lowBatteryThreshold === value ? 'selected' : ''}>${value}%</option>`).join('')}</select></div></section>`;
+}
 function render() {
   const focused = focusSelector(document.activeElement);
   const previousMain = app.querySelector('main');
@@ -223,7 +226,7 @@ function render() {
   app.inert = nativeHost && (!nativeReady || nativeBusy);
   app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ keys: keysView, dpi: dpiView, profiles: profilesView, skins: cursorSkins.render, settings: settingsView, about: () => aboutPage.render(APP_VERSION) })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
   renderedView = view;
-  if (view === 'settings' && !collapsed) app.querySelector('main').insertAdjacentHTML('beforeend', bindingOverview());
+  if (view === 'settings' && !collapsed) app.querySelector('main').insertAdjacentHTML('beforeend', batterySettings() + bindingOverview());
   const nextMain = app.querySelector('main');
   if (nextMain && previousScrollTop) nextMain.scrollTop = previousScrollTop;
   if (focused) app.querySelector(focused)?.focus({ preventScroll: true });
@@ -474,6 +477,9 @@ app.addEventListener('input', event => {
   }
 });
 app.addEventListener('change', async event => {
+  if (event.target.id === 'battery-threshold') {
+    await save({ ...state, settings: { ...state.settings, lowBatteryThreshold: Number(event.target.value) } }); return;
+  }
   if (event.target.id === 'skin-style') { cursorSkins.filter(event.target.value); return; }
   if (event.target.id === 'profile-select') chooseProfile(event.target.value);
   if (event.target.id === 'dpi-range') await setPreference('dpi', Number(event.target.value));

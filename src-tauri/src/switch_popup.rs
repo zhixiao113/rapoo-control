@@ -3,7 +3,7 @@
 //! The card is drawn with GDI+ into a 32bpp premultiplied DIB and presented via
 //! `UpdateLayeredWindow`, which keeps ClearType hinting and true alpha edges
 //! instead of the jagged colour-key fallback of a plain layered window.
-use crate::switch_notice::Notice;
+use crate::switch_notice::{Kind, Notice, Policy};
 use std::{
     cell::RefCell,
     ffi::c_void,
@@ -29,7 +29,7 @@ const FADE_IN_MS: u128 = 150;
 const FADE_OUT_MS: u128 = 180;
 /// Logical pixels the card slides while fading.
 const SLIDE_PX: f32 = 6.0;
-type Source = Rc<dyn Fn() -> Option<(bool, Option<Notice>)>>;
+type Source = Rc<dyn Fn() -> Option<(Policy, Option<Notice>)>>;
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -44,6 +44,7 @@ struct Popup {
     until: Option<Instant>,
     failed: bool,
     shown: Option<Notice>,
+    deferred: Option<Notice>,
     source: Source,
     phase: Phase,
     opacity: f32,
@@ -89,7 +90,9 @@ impl Drop for Popup {
     }
 }
 
-pub fn start(source: impl Fn() -> Option<(bool, Option<Notice>)> + 'static) -> Result<(), String> {
+pub fn start(
+    source: impl Fn() -> Option<(Policy, Option<Notice>)> + 'static,
+) -> Result<(), String> {
     stop();
     // SAFETY: Called on the GUI thread; static callback outlives our HWND.
     unsafe {
@@ -128,6 +131,7 @@ pub fn start(source: impl Fn() -> Option<(bool, Option<Notice>)> + 'static) -> R
             until: None,
             failed: false,
             shown: None,
+            deferred: None,
             source: Rc::new(source),
             phase: Phase::Idle,
             opacity: 0.0,
@@ -163,20 +167,49 @@ fn tick() {
             return;
         };
         let now = Instant::now();
-        if let Some((enabled, notice)) = sample {
-            if !enabled {
+        if let Some((policy, notice)) = sample {
+            if p.shown.as_ref().is_some_and(|shown| !policy.allows(shown)) {
                 if !matches!(p.phase, Phase::Idle) {
                     hide = Some(p.window);
                 }
                 p.phase = Phase::Idle;
                 p.opacity = 0.0;
                 p.rendered = false;
-                return;
             }
+            if p.deferred
+                .as_ref()
+                .is_some_and(|notice| !policy.allows(notice))
+            {
+                p.deferred = None;
+            }
+            let notice = notice.filter(|notice| policy.allows(notice));
+            // Keep the battery warning visible for its full duration. At most
+            // one latest profile result waits, so rapid switches cannot pile up.
+            let notice = match notice {
+                Some(notice)
+                    if notice.kind == Kind::Switch
+                        && p.shown
+                            .as_ref()
+                            .is_some_and(|shown| shown.kind == Kind::Battery)
+                        && !matches!(p.phase, Phase::Idle) =>
+                {
+                    p.deferred = Some(notice);
+                    None
+                }
+                Some(notice) => Some(notice),
+                None if matches!(p.phase, Phase::Idle) => p.deferred.take(),
+                None => None,
+            };
             if let Some(notice) = notice {
                 p.failed = notice.failed;
                 p.shown = Some(notice.clone());
-                p.until = Some(now + Duration::from_secs(if notice.failed { 4 } else { 2 }));
+                p.until = Some(
+                    now + Duration::from_secs(if notice.failed || notice.kind == Kind::Battery {
+                        4
+                    } else {
+                        2
+                    }),
+                );
                 // Restart from wherever the current fade stands so a fast
                 // follow-up switch eases in instead of flashing back to zero.
                 p.phase = Phase::In(now);
@@ -506,13 +539,23 @@ unsafe fn draw_content(
     failed: bool,
 ) {
     let px = |v: f32| v * scale;
-    let accent = if failed { 0xFFB3372F } else { 0xFF4F4F4F };
+    let accent = if failed {
+        0xFFB3372F
+    } else if notice.kind == Kind::Battery {
+        0xFFAA6C13
+    } else {
+        0xFF4F4F4F
+    };
 
     // Header row: device glyph plus a quiet section label.
     mouse_glyph(graphics, px(16.0), px(13.0), px(16.0), accent, scale);
     text(
         graphics,
-        "配置切换",
+        if notice.kind == Kind::Battery {
+            "低电量提醒"
+        } else {
+            "配置切换"
+        },
         px(40.0),
         px(11.0),
         width - px(118.0),
@@ -532,6 +575,7 @@ unsafe fn draw_content(
 
     // Body: the profile name is the headline, the outcome the caption.
     let caption = match &notice.detail {
+        _ if notice.kind == Kind::Battery => "请及时为鼠标充电。".to_string(),
         Some(detail) => format!("切换失败：{detail}"),
         None => "按键、DPI、报告率与指针速度已同步。".to_string(),
     };
@@ -738,6 +782,7 @@ mod tests {
     #[test]
     fn native_popup_is_click_through_does_not_activate_and_closes() {
         let queue = Rc::new(RefCell::new(Some(Notice {
+            kind: Kind::Switch,
             text: "已切换至：游戏配置".into(),
             name: "游戏配置".into(),
             detail: None,
@@ -746,7 +791,16 @@ mod tests {
         let source = queue.clone();
         let enabled = Rc::new(std::cell::Cell::new(true));
         let flag = enabled.clone();
-        start(move || Some((flag.get(), source.borrow_mut().take()))).unwrap();
+        start(move || {
+            Some((
+                Policy {
+                    switches: flag.get(),
+                    battery: flag.get(),
+                },
+                source.borrow_mut().take(),
+            ))
+        })
+        .unwrap();
         let window = POPUP.with(|p| p.borrow().as_ref().unwrap().window);
         unsafe {
             let foreground = GetForegroundWindow();
@@ -790,6 +844,7 @@ mod tests {
                 TIMER_SLOW
             );
             *queue.borrow_mut() = Some(Notice {
+                kind: Kind::Switch,
                 text: "切换失败：回读不一致".into(),
                 name: "游戏配置".into(),
                 detail: Some("回读不一致".into()),
@@ -803,6 +858,32 @@ mod tests {
             settle();
             assert!(IsWindowVisible(window).as_bool());
             save_capture("switch-notice-failed-native.png");
+            *queue.borrow_mut() = Some(Notice::battery(15));
+            tick();
+            settle();
+            save_capture("low-battery-native.png");
+            *queue.borrow_mut() = Some(Notice {
+                kind: Kind::Switch,
+                text: "已切换至：默认配置".into(),
+                name: "默认配置".into(),
+                detail: None,
+                failed: false,
+            });
+            tick();
+            assert_eq!(
+                POPUP.with(|p| p.borrow().as_ref().unwrap().shown.as_ref().unwrap().kind),
+                Kind::Battery
+            );
+            POPUP.with(|p| {
+                p.borrow_mut().as_mut().unwrap().phase =
+                    Phase::Out(Instant::now() - Duration::from_secs(1))
+            });
+            tick();
+            tick();
+            assert_eq!(
+                POPUP.with(|p| p.borrow().as_ref().unwrap().shown.as_ref().unwrap().kind),
+                Kind::Switch
+            );
             enabled.set(false);
             tick();
             assert!(!IsWindowVisible(window).as_bool());

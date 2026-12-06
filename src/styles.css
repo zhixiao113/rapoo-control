@@ -258,3 +258,4 @@ html[data-busy] .status-bar { background: #edf4ff; }
 .binding-overview dl { display: grid; grid-template-columns: 84px minmax(0,1fr); gap: 12px 18px; margin: 22px 0 0; font-size: 14px; }
 .binding-overview dt, .binding-overview p { color: #8394ab; }
 .binding-overview dd { margin: 0; overflow-wrap: anywhere; }
+.battery-threshold { width: 110px; flex: 0 0 110px; }

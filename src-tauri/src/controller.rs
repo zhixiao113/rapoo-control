@@ -101,12 +101,19 @@ pub struct Settings {
     #[serde(default = "enabled_by_default")]
     pub switch_notification: bool,
     #[serde(default = "enabled_by_default")]
+    pub low_battery_notification: bool,
+    #[serde(default = "default_battery_threshold")]
+    pub low_battery_threshold: u8,
+    #[serde(default = "enabled_by_default")]
     pub preserve_client_profile: bool,
     #[serde(default = "enabled_by_default")]
     pub taskbar_battery: bool,
 }
 fn enabled_by_default() -> bool {
     true
+}
+fn default_battery_threshold() -> u8 {
+    20
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -330,6 +337,11 @@ impl UiState {
             })
     }
     pub fn validate(&mut self) -> Result<(), String> {
+        if !(5..=50).contains(&self.settings.low_battery_threshold)
+            || self.settings.low_battery_threshold % 5 != 0
+        {
+            return Err("低电量提醒阈值需为 5–50%，步长 5%。".into());
+        }
         if ![2, 3].contains(&self.version) || self.profiles.is_empty() || self.profiles.len() > 25 {
             return Err("配置数量或版本无效".into());
         }
@@ -591,6 +603,7 @@ pub struct Controller {
     profile_locked: AtomicBool,
     binding: Mutex<Option<BindingStatus>>,
     notices: Mutex<crate::switch_notice::Queue>,
+    low_battery: Mutex<crate::low_battery::Reminder>,
     path: PathBuf,
 }
 impl Controller {
@@ -659,6 +672,7 @@ impl Controller {
             profile_locked: AtomicBool::new(false),
             binding: Mutex::new(None),
             notices: Mutex::new(Default::default()),
+            low_battery: Mutex::new(Default::default()),
             path,
         })
     }
@@ -994,14 +1008,30 @@ impl Controller {
         result.map(|()| ui)
     }
     /// GUI timer reads cached state only, without waiting for device IO.
-    pub fn take_switch_notice(&self) -> Option<(bool, Option<crate::switch_notice::Notice>)> {
+    pub fn take_switch_notice(
+        &self,
+    ) -> Option<(
+        crate::switch_notice::Policy,
+        Option<crate::switch_notice::Notice>,
+    )> {
         let saved = self.saved.try_lock().ok()?;
-        let enabled = saved
-            .ui
-            .as_ref()
-            .is_some_and(|ui| ui.settings.switch_notification);
-        let notice = self.notices.try_lock().ok()?.take(enabled);
-        Some((enabled, notice))
+        let settings = saved.ui.as_ref().map(|ui| &ui.settings);
+        let snapshot = self.snapshot.try_lock().ok()?;
+        let percent = snapshot.connection.and(snapshot.battery);
+        let switches = settings.is_some_and(|s| s.switch_notification);
+        let battery = settings.is_some_and(|s| s.low_battery_notification);
+        let threshold = settings.map_or(20, |s| s.low_battery_threshold);
+        // Acquire all cache locks before consuming either notification.
+        let mut notices = self.notices.try_lock().ok()?;
+        let mut reminder = self.low_battery.try_lock().ok()?;
+        let notice = reminder
+            .observe(battery, threshold, percent)
+            .map(crate::switch_notice::Notice::battery);
+        let policy = crate::switch_notice::Policy {
+            switches,
+            battery: battery && percent.is_some(),
+        };
+        Some((policy, notice.or_else(|| notices.take(switches))))
     }
     fn commit_ui_locked(&self, ui: &mut UiState, force: bool) -> Result<(), String> {
         if self.updating.load(Ordering::SeqCst) {
@@ -1649,6 +1679,35 @@ mod hardware_tests;
 mod tests {
     use super::*;
     #[test]
+    fn low_battery_is_independent_from_switch_notifications_and_uses_only_valid_cached_readings() {
+        let core = Controller::new(
+            std::env::temp_dir().join(format!("rapoo-low-{}.json", std::process::id())),
+        )
+        .unwrap();
+        let mut ui = fixture();
+        ui.validate().unwrap();
+        assert!(ui.settings.low_battery_notification);
+        assert_eq!(ui.settings.low_battery_threshold, 20);
+        ui.settings.switch_notification = false;
+        core.saved.lock().unwrap().ui = Some(ui.clone());
+        {
+            let mut snapshot = core.snapshot.lock().unwrap();
+            snapshot.connection = Some(crate::connection::Connection::Radio);
+            snapshot.battery = Some(15);
+            assert!(core.take_switch_notice().is_none()); // Never blocks the GUI.
+        }
+        let (policy, notice) = core.take_switch_notice().unwrap();
+        assert!(!policy.switches && policy.battery);
+        assert_eq!(notice.unwrap().kind, crate::switch_notice::Kind::Battery);
+        assert!(core.take_switch_notice().unwrap().1.is_none());
+        core.snapshot.lock().unwrap().connection = None;
+        assert!(core.take_switch_notice().unwrap().1.is_none());
+        core.snapshot.lock().unwrap().connection = Some(crate::connection::Connection::Bluetooth);
+        assert!(core.take_switch_notice().unwrap().1.is_none());
+        ui.settings.low_battery_threshold = 21;
+        assert!(ui.validate().is_err());
+    }
+    #[test]
     fn switch_notice_is_emitted_for_failed_switch_but_not_settings_edits_or_busy_cache() {
         let path = std::env::temp_dir().join(format!("rapoo-notices-{}.json", std::process::id()));
         let core = Controller::new(path.clone()).unwrap();
@@ -1666,7 +1725,7 @@ mod tests {
         ui.active_id = "b".into();
         assert!(core.save_ui_locked(ui.clone(), true).is_err());
         let (enabled, notice) = core.take_switch_notice().unwrap();
-        assert!(enabled);
+        assert!(enabled.switches);
         let notice = notice.unwrap();
         assert!(notice.failed);
         assert!(notice.text.contains("2.4G"));
@@ -1680,7 +1739,9 @@ mod tests {
             .settings
             .switch_notification = false;
         assert!(core.save_ui_locked(ui, true).is_err());
-        assert_eq!(core.take_switch_notice(), Some((false, None)));
+        let (policy, notice) = core.take_switch_notice().unwrap();
+        assert!(!policy.switches);
+        assert!(notice.is_none());
         let _ = fs::remove_file(path);
     }
 

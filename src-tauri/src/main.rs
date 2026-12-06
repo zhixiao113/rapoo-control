@@ -12,6 +12,7 @@ mod cursor_scheme;
 mod cursor_skins;
 mod cursor_thumbnail;
 mod hid;
+mod low_battery;
 mod platform;
 mod process_tree;
 mod protocol;

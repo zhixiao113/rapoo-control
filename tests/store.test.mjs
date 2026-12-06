@@ -187,6 +187,22 @@ test('client focus preservation defaults on, migrates old settings, and persists
   assert.deepEqual(roundtrip.profiles, ui.profiles);
 });
 
+test('low battery preferences migrate and validate threshold without touching profiles', () => {
+  const ui = createState();
+  delete ui.settings.lowBatteryNotification; delete ui.settings.lowBatteryThreshold;
+  const migrated = validateState(ui);
+  assert.equal(migrated.settings.lowBatteryNotification, true);
+  assert.equal(migrated.settings.lowBatteryThreshold, 20);
+  migrated.settings.lowBatteryNotification = false; migrated.settings.lowBatteryThreshold = 15;
+  const saved = validateState(JSON.parse(JSON.stringify(migrated)));
+  assert.equal(saved.settings.lowBatteryNotification, false);
+  assert.equal(saved.settings.lowBatteryThreshold, 15);
+  assert.deepEqual(saved.profiles, ui.profiles);
+  for (const value of [0, 51, 21, 10.5, '20', true]) {
+    assert.throws(() => validateState({ ...saved, settings: { ...saved.settings, lowBatteryThreshold: value } }), /阈值/);
+  }
+});
+
 test('taskbar battery defaults on and persists explicit off without changing sidebar/device preferences', () => {
   const state = createState(); assert.equal(state.settings.taskbarBattery, true);
   delete state.settings.taskbarBattery;
