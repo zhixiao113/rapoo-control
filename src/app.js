@@ -29,6 +29,7 @@ let nativeRevision = -1;
 let pendingNativeView = null;
 let nativeAppliedId = null;
 let bindingStatus = null;
+let profileLocked = false;
 document.documentElement.toggleAttribute('data-native', nativeHost);
 const diagramObserver = new ResizeObserver(updateLeaderLines);
 const paths = {
@@ -200,6 +201,7 @@ function profilesView() {
   return `${pageHeader('配置文档', `<button class="button primary" data-action="new-profile">${icon('plus')} 新建配置</button>`)}<div class="profile-grid">${state.profiles.map(profile => `<article class="profile-card ${profile.id === state.activeId ? 'active' : ''}"><button class="profile-select-card" data-profile="${esc(profile.id)}" aria-label="使用配置 ${esc(profile.name)}" aria-pressed="${profile.id === state.activeId}"><span class="profile-cover ${profile.image ? 'custom' : ''}"><img src="${esc(imageSource(profile))}" alt="${esc(profile.name)}">${profile.id === state.activeId ? `<span class="selected-check">${icon('check')}</span>` : ''}</span><span class="profile-name">${esc(profile.name)}</span></button><div class="profile-actions"><button class="icon-btn" data-edit-profile="${esc(profile.id)}" aria-label="编辑配置 ${esc(profile.name)}">${icon('pen')}</button><button class="icon-btn" data-delete-profile="${esc(profile.id)}" aria-label="删除配置 ${esc(profile.name)}" ${profile.id === DEFAULT_PROFILE_ID || state.profiles.length === 1 ? 'disabled' : ''}>${icon('trash')}</button></div></article>`).join('')}</div>`;
 }
 function settingRow(key, title, subtitle) {
+  if (key === 'autoSwitch' && profileLocked) subtitle = '当前配置已临时锁定，在托盘右键菜单解除；手动选择仍可切换，重启自动解除。';
   return `<div class="setting-row"><div><h3>${title}</h3>${subtitle ? `<p>${subtitle}</p>` : ''}</div><button class="switch ${state.settings[key] ? 'on' : ''}" data-setting="${key}" role="switch" aria-label="${title}" aria-checked="${state.settings[key]}"><span></span></button></div>`;
 }
 function settingsView() {
@@ -208,7 +210,7 @@ function settingsView() {
 }
 function bindingOverview() {
   const status = bindingStatus;
-  const phase = {active:'已生效',pending:'等待切换',switching:'正在切换',error:'切换未完成',disabled:'已关闭',held:'保留当前配置',unavailable:'等待 2.4G 配置通道',unknown:'无法识别前台应用'}[status?.phase] || '等待前台应用';
+  const phase = {active:'已生效',pending:'等待切换',switching:'正在切换',error:'切换未完成',disabled:'已关闭',held:'保留当前配置',locked:'已临时锁定',unavailable:'等待 2.4G 配置通道',unknown:'无法识别前台应用'}[status?.phase] || '等待前台应用';
   return `<section class="surface binding-overview" aria-label="应用自动切换状态"><div><h2>应用自动切换</h2><span>${esc(phase)}</span></div>${status ? `<dl><dt>匹配应用</dt><dd title="${esc(status.path || '')}">${esc(status.application || '未知应用')}</dd><dt>匹配配置</dt><dd>${esc(status.profileName)}</dd><dt>匹配方式</dt><dd>${esc(status.rule)}</dd><dt>当前配置</dt><dd>${esc(active().name)}</dd></dl>` : '<p>进入已绑定的应用后，这里会显示匹配结果。</p>'}</section>`;
 }
 function render() {
@@ -641,6 +643,7 @@ function adoptNativeView(view, repaint = true) {
   if (!view?.ui || view.revision < nativeRevision) return;
   if (!Number.isSafeInteger(view.revision)) throw new Error('原生配置版本无效');
   nativeRevision = view.revision; nativeAppliedId = view.applied_id;
+  profileLocked = view.profile_locked === true;
   if (view.binding_status && (!bindingStatus || view.binding_status.sequence >= bindingStatus.sequence)) bindingStatus = view.binding_status;
   if (Object.hasOwn(view, 'connection')) nativeSnapshot = { ...(nativeSnapshot || {}), connection: view.connection, battery: view.battery ?? null };
   state = validateState(view.ui);

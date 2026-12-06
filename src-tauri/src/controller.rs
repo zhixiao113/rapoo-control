@@ -536,6 +536,7 @@ pub struct StateView {
     pub connection: Option<crate::connection::Connection>,
     pub battery: Option<u8>,
     pub binding_status: Option<BindingStatus>,
+    pub profile_locked: bool,
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -587,6 +588,7 @@ pub struct Controller {
     pub generation: AtomicU64,
     pub opening_client: AtomicBool,
     pub updating: AtomicBool,
+    profile_locked: AtomicBool,
     binding: Mutex<Option<BindingStatus>>,
     notices: Mutex<crate::switch_notice::Queue>,
     path: PathBuf,
@@ -654,6 +656,7 @@ impl Controller {
             generation: AtomicU64::new(0),
             opening_client: AtomicBool::new(false),
             updating: AtomicBool::new(false),
+            profile_locked: AtomicBool::new(false),
             binding: Mutex::new(None),
             notices: Mutex::new(Default::default()),
             path,
@@ -684,6 +687,7 @@ impl Controller {
             connection: snapshot.connection,
             battery: snapshot.battery,
             binding_status: self.binding.lock().unwrap().clone(),
+            profile_locked: self.profile_locked.load(Ordering::Relaxed),
         }
     }
     pub fn view(&self) -> StateView {
@@ -1182,13 +1186,28 @@ impl Controller {
         title: &str,
         client_focused: bool,
     ) -> Option<String> {
-        self.saved
-            .lock()
-            .unwrap()
-            .ui
-            .as_ref()?
-            .automatic_profile_at_path(process, path, title, client_focused)
+        let saved = self.saved.lock().unwrap();
+        let ui = saved.ui.as_ref()?;
+        if self.profile_locked.load(Ordering::Relaxed) {
+            return ui.settings.auto_switch.then(|| ui.active_id.clone());
+        }
+        ui.automatic_profile_at_path(process, path, title, client_focused)
             .map(|p| p.id.clone())
+    }
+    /// Runtime only; serialize with device transactions so an already queued
+    /// auto-switch cannot replace the profile after the lock is acknowledged.
+    pub fn toggle_profile_lock(&self) -> Result<StateView, String> {
+        let _io = self.io.lock().unwrap();
+        if self.updating.load(Ordering::SeqCst) {
+            return Err("正在安装更新，请稍候".into());
+        }
+        if self.saved.lock().unwrap().ui.is_none() {
+            return Err("请先打开设置完成初始化".into());
+        }
+        self.profile_locked.fetch_xor(true, Ordering::Relaxed);
+        let revision = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        self.snapshot.lock().unwrap().revision = revision;
+        Ok(self.view_locked())
     }
     pub fn update_binding_status(
         &self,
@@ -1204,8 +1223,11 @@ impl Controller {
         };
         let saved = self.saved.lock().unwrap();
         let ui = saved.ui.as_ref()?;
+        let locked = self.profile_locked.load(Ordering::Relaxed);
         let held = client_focused && ui.settings.preserve_client_profile && ui.settings.auto_switch;
-        let (profile, rule) = if !ui.settings.auto_switch {
+        let (profile, rule) = if locked {
+            (ui.active(), "托盘临时锁定".into())
+        } else if !ui.settings.auto_switch {
             (ui.active(), "自动切换已关闭".into())
         } else if held {
             (ui.active(), "客户端保留当前配置".into())
@@ -1231,7 +1253,9 @@ impl Controller {
             profile_id: profile.id.clone(),
             profile_name: profile.name.clone(),
             rule,
-            phase: if !ui.settings.auto_switch {
+            phase: if locked {
+                "locked"
+            } else if !ui.settings.auto_switch {
                 "disabled"
             } else if !available {
                 "unavailable"
@@ -1318,8 +1342,14 @@ impl Controller {
         let Some(mut ui) = saved.ui else {
             return Ok(None);
         };
-        let Some(profile) = ui.automatic_profile_at_path(process, path, title, client_focused)
-        else {
+        let profile = if self.profile_locked.load(Ordering::Relaxed) {
+            // A reconnect may need to restore this same profile. Manual profile
+            // selection remains available and becomes the new locked profile.
+            ui.settings.auto_switch.then(|| ui.active())
+        } else {
+            ui.automatic_profile_at_path(process, path, title, client_focused)
+        };
+        let Some(profile) = profile else {
             return Ok(None);
         };
         if profile.id == ui.active_id && saved.applied_id.as_ref() == Some(&ui.active_id) {
@@ -1950,6 +1980,43 @@ mod tests {
             "profiles":[{"id":"a","name":"默认","image":"","processes":["Code.EXE"],"keys":vec!["raw:12:1";11]},
                         {"id":"b","name":"设计","image":"","processes":[],"keys":vec!["Z";11]}]
         })).unwrap()
+    }
+    #[test]
+    fn temporary_lock_blocks_queued_targets_without_persisting_and_resumes_after_unlock() {
+        let path = std::env::temp_dir().join(format!("rapoo-lock-{}.json", std::process::id()));
+        let core = Controller::new(path.clone()).unwrap();
+        let mut ui = fixture();
+        ui.profiles[1].processes = vec!["game.exe".into()];
+        ui.validate().unwrap();
+        core.saved.lock().unwrap().ui = Some(ui);
+        core.saved.lock().unwrap().applied_id = Some("a".into());
+        core.snapshot.lock().unwrap().connection = Some(crate::connection::Connection::Radio);
+        core.persist(&core.load()).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(core.toggle_profile_lock().unwrap().profile_locked);
+        assert_eq!(
+            core.auto_switch_target("game.exe", "", "", false)
+                .as_deref(),
+            Some("a")
+        );
+        assert!(core.auto_switch("game.exe", "", false).unwrap().is_none());
+        assert_eq!(core.load().ui.unwrap().active_id, "a");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!Controller::new(path.clone()).unwrap().view().profile_locked);
+        // Manual changes are allowed; the runtime lock follows the selected profile.
+        core.saved.lock().unwrap().ui.as_mut().unwrap().active_id = "b".into();
+        assert_eq!(
+            core.auto_switch_target("code.exe", "", "", false)
+                .as_deref(),
+            Some("b")
+        );
+        assert!(!core.toggle_profile_lock().unwrap().profile_locked);
+        assert_eq!(
+            core.auto_switch_target("code.exe", "", "", false)
+                .as_deref(),
+            Some("a")
+        );
+        fs::remove_file(path).unwrap();
     }
     #[test]
     fn website_rules_precede_browser_binding_and_survive_roundtrip() {
