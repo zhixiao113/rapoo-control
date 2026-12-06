@@ -1,4 +1,6 @@
+import { createAboutPage, aboutIcon } from './about.js';
 import { createCursorSkins } from './cursor-skins.js';
+import { applicationKey, applicationOwner, applicationSelected, updateApplicationBinding } from './application-bindings.js';
 import { ACTIONS, BUTTONS, DEFAULT_KEYS, NORMAL_MOUSE_KEYS, DEFAULT_PROFILE_ID, canEditKey, normalizeDefaultProfile, DPI_LEVELS, POLLING_RATES, SINGLE_KEYS, MODIFIER_KEYS, COMMON_PROCESSES, STORAGE_KEY, createState, createProfile, validateState, switchProfile, setProfilePreference, profileForProcess, actionLabel, normalizeProcess, normalizeWebsite, clearDefaultBindings, DEFAULT_BINDING_MESSAGE, connectionPresentation } from './store.js';
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#editor');
@@ -8,9 +10,10 @@ const invokeNative = (command, args) => window.__TAURI__.core.invoke(command, ar
 let nativeReady = !nativeHost;
 let nativeBusy = false;
 const cursorSkins = createCursorSkins({ native: nativeHost, invoke: invokeNative, notify, repaint: render });
+const aboutPage = createAboutPage({ repaint: () => { if (view === 'about') render(); }, native: nativeHost, invoke: invokeNative, canInstall: () => nativeReady && !nativeBusy && !dialog.open });
+const APP_VERSION = '0.3.41';
 let nativeDefaults = [];
 let nativeSnapshot = null;
-let runningProcesses = [];
 let applicationCatalog = null;
 let catalogRequest = null;
 let editorComposing = false;
@@ -25,6 +28,7 @@ let nativeMessage = '正在连接 MT760…';
 let nativeRevision = -1;
 let pendingNativeView = null;
 let nativeAppliedId = null;
+let bindingStatus = null;
 document.documentElement.toggleAttribute('data-native', nativeHost);
 const diagramObserver = new ResizeObserver(updateLeaderLines);
 const paths = {
@@ -52,7 +56,7 @@ try { const stored = localStorage.getItem(STORAGE_KEY); state = stored ? validat
 catch { state = createState(); storageWarning = '原有本地数据无法加载，暂使用默认预览；原数据未覆盖。'; }
 if (!nativeHost) state = normalizeDefaultProfile(state);
 const requestedView = new URLSearchParams(location.search).get('view');
-let view = ['keys', 'dpi', 'profiles', 'skins', 'settings'].includes(requestedView) ? requestedView : 'keys';
+let view = ['keys', 'dpi', 'profiles', 'skins', 'settings', 'about'].includes(requestedView) ? requestedView : 'keys';
 let collapsed = false;
 let expanded = false;
 let profileDraft = null;
@@ -114,10 +118,10 @@ async function save(next, message = '') {
   finally { if (nativeHost) setBusy(false); }
 }
 async function chooseProfile(id) {
-  if (!nativeHost) { await save(switchProfile(state, id), '已切换本地配置。'); return; }
+  if (!nativeHost) { await save(switchProfile(state, id), state.settings.switchNotification && state.activeId !== id ? `已切换至：${state.profiles.find(profile => profile.id === id)?.name || ''}` : ''); return; }
   if (!nativeReady || nativeBusy) { notify('设备操作处理中，请稍候。'); return; }
   setBusy(true);
-  try { adoptNativeView(await invokeNative('apply_profile', { id })); notify('配置已应用并回读确认。'); }
+  try { adoptNativeView(await invokeNative('apply_profile', { id })); }
   catch (error) {
     try { adoptNativeView(await invokeNative('load_state')); } catch { /* Preserve the last confirmed view if synchronization also fails. */ }
     notify(`未应用：${error}`);
@@ -133,10 +137,10 @@ function focusSelector(element) {
   return null;
 }
 function openDialog(label = '设置') { returnFocus = focusSelector(document.activeElement); dialog.setAttribute('aria-label', label); dialog.showModal(); mountToast(); }
-function navigate(nextView) { cursorSkins.leave(); view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); } }
+function navigate(nextView) { cursorSkins.leave(); view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); if (view === 'about') void aboutPage.enter(); if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); } }
 function sidebar() {
   const connection = connectionPresentation(nativeSnapshot, nativeHost);
-  return `<aside class="sidebar"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['skins', 'pointer', '\u6307\u9488\u76ae\u80a4'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>0.3.31</span></div></div></aside>`;
+  return `<aside class="sidebar"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['skins', 'pointer', '\u6307\u9488\u76ae\u80a4'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><button class="nav-item sidebar-about ${view === 'about' ? 'active' : ''}" data-view="about" ${view === 'about' ? 'aria-current="page"' : ''}>${aboutIcon('info')}<span>关于</span></button><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>${APP_VERSION}</span></div></div></aside>`;
 }
 function windowBar() {
   return `<header class="top-bar" data-tauri-drag-region><div class="user-chip"><span class="avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span><div class="user-meta"><b>本地用户</b><small>MT760 无线办公鼠标</small></div><span class="top-sep"></span>${profileSelect()}</div><div class="window-actions"><span class="device-pill">MT760</span><button class="icon-btn" data-action="collapse" aria-label="收起设置窗口">${icon('minus')}</button><button class="icon-btn" data-action="expand" aria-label="切换宽屏预览">${icon('expand')}</button><button class="icon-btn window-close" data-action="collapse" aria-label="关闭设置窗口预览">${icon('close')}</button></div></header>`;
@@ -200,7 +204,12 @@ function settingRow(key, title, subtitle) {
 }
 function settingsView() {
   const processList = [...new Set(state.profiles.flatMap(profile => profile.processes))];
-  return `${pageHeader('软件设置')}<section class="surface settings-card"><h2>启动与后台</h2>${settingRow('releaseWindow', '关闭窗口时释放界面', nativeHost ? '设置窗口关闭后由托盘继续运行。' : '关闭设置窗口后保留原生后台的设计偏好。')}${settingRow('preserveClientProfile', '客户端获得焦点时保留当前配置', '开启后回到本软件不切换配置，便于查看和修改；关闭后回默认配置。需开启自动切换。')}${settingRow('taskbarBattery', '底部导航栏电量显示', '在 Windows 任务栏显示鼠标图标和电量百分比，关闭后隐藏。')}${settingRow('startAtLogin', '开机启动', '')}${settingRow('autoSwitch', '按前台应用自动切换配置', '在配置编辑中添加应用或网页标题关键词。')}</section>${nativeHost ? '<section class="surface native-settings"><p>按键、DPI、报告率和 Windows 指针速度随前台应用或匹配的网页标题一起切换。</p><button class="button secondary" data-action="quit">退出应用</button></section>' : `<section class="surface process-preview"><h2>进程切换预览<span class="preview-badge">交互演示</span></h2><label for="foreground-process">前台进程</label><select class="text-input" id="foreground-process"><option value="">选择进程</option>${processList.map(process => `<option value="${esc(process)}" ${foregroundProcess === process ? 'selected' : ''}>${esc(process)}</option>`).join('')}</select></section>`}`;
+  return `${pageHeader('软件设置')}<section class="surface settings-card"><h2>启动与后台</h2>${settingRow('releaseWindow', '关闭窗口时释放界面', nativeHost ? '设置窗口关闭后由托盘继续运行。' : '关闭设置窗口后保留原生后台的设计偏好。')}${settingRow('preserveClientProfile', '客户端获得焦点时保留当前配置', '开启后回到本软件不切换配置，便于查看和修改；关闭后回默认配置。需开启自动切换。')}${settingRow('taskbarBattery', '底部导航栏电量显示', '在 Windows 任务栏显示鼠标图标和电量百分比，关闭后隐藏。')}${settingRow('startAtLogin', '开机启动', '')}${settingRow('switchNotification', '配置切换时显示提示', '切换成功后在屏幕右下角显示约 2 秒，失败时显示原因；不抢焦点，关闭设置窗口后仍可提示。')}${settingRow('launcherUsesDefault', '启动器使用默认配置', '开启后启动器在前台时使用默认配置，进入游戏后切换对应配置；关闭时保持原有行为。需开启自动切换。')}${settingRow('autoSwitch', '按前台应用自动切换配置', '在配置编辑中添加应用或网页标题关键词。')}</section>${nativeHost ? '<section class="surface native-settings"><p>按键、DPI、报告率和 Windows 指针速度随前台应用或匹配的网页标题一起切换。</p><button class="button secondary" data-action="quit">退出应用</button></section>' : `<section class="surface process-preview"><h2>进程切换预览<span class="preview-badge">交互演示</span></h2><label for="foreground-process">前台进程</label><select class="text-input" id="foreground-process"><option value="">选择进程</option>${processList.map(process => `<option value="${esc(process)}" ${foregroundProcess === process ? 'selected' : ''}>${esc(process)}</option>`).join('')}</select></section>`}`;
+}
+function bindingOverview() {
+  const status = bindingStatus;
+  const phase = {active:'已生效',pending:'等待切换',switching:'正在切换',error:'切换未完成',disabled:'已关闭',held:'保留当前配置',unavailable:'等待 2.4G 配置通道',unknown:'无法识别前台应用'}[status?.phase] || '等待前台应用';
+  return `<section class="surface binding-overview" aria-label="应用自动切换状态"><div><h2>应用自动切换</h2><span>${esc(phase)}</span></div>${status ? `<dl><dt>匹配应用</dt><dd title="${esc(status.path || '')}">${esc(status.application || '未知应用')}</dd><dt>匹配配置</dt><dd>${esc(status.profileName)}</dd><dt>匹配方式</dt><dd>${esc(status.rule)}</dd><dt>当前配置</dt><dd>${esc(active().name)}</dd></dl>` : '<p>进入已绑定的应用后，这里会显示匹配结果。</p>'}</section>`;
 }
 function render() {
   const focused = focusSelector(document.activeElement);
@@ -210,8 +219,9 @@ function render() {
   document.documentElement.dataset.design = 'blue';
   document.documentElement.toggleAttribute('data-native-ready', nativeReady);
   app.inert = nativeHost && (!nativeReady || nativeBusy);
-  app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ keys: keysView, dpi: dpiView, profiles: profilesView, skins: cursorSkins.render, settings: settingsView })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
+  app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ keys: keysView, dpi: dpiView, profiles: profilesView, skins: cursorSkins.render, settings: settingsView, about: () => aboutPage.render(APP_VERSION) })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
   renderedView = view;
+  if (view === 'settings' && !collapsed) app.querySelector('main').insertAdjacentHTML('beforeend', bindingOverview());
   const nextMain = app.querySelector('main');
   if (nextMain && previousScrollTop) nextMain.scrollTop = previousScrollTop;
   if (focused) app.querySelector(focused)?.focus({ preventScroll: true });
@@ -251,10 +261,9 @@ function showProfileEditor(id = null) {
   profileDraft = source ? structuredClone(source) : createProfile(crypto.randomUUID(), '新建配置');
   if (!source && nativeDefaults.length === 11) profileDraft.keys = [...nativeDefaults];
   profileDraft.isNew = !source; profileDraft.pickerOpen = false; profileDraft.search = ''; profileDraft.extraProcesses = []; profileDraft.imageRequest = 0; profileDraft.imagePending = false;
-  profileDraft.applicationNames ??= {}; profileDraft.websites ??= [];
+  profileDraft.applicationNames ??= {}; profileDraft.applicationPaths ??= {}; profileDraft.websites ??= [];
   profileDraft.appTab = 'applications'; profileDraft.extraApplications = []; profileDraft.websiteInput = ''; profileDraft.gameRequest = 0;
   keyDraft = null; renderProfileEditor(); openDialog(source ? '编辑配置' : '新建配置');
-  if (nativeHost) { const draft = profileDraft; void invokeNative('list_processes').then(names => { runningProcesses = names.filter(name => { try { normalizeProcess(name); return true; } catch { return false; } }); if (profileDraft === draft && dialog.open && draft.pickerOpen) renderProfileEditor(); }).catch(error => notify(`读取进程失败：${error}`)); }
 }
 async function loadApplications() {
   if (!nativeHost || applicationCatalog || catalogRequest) return;
@@ -281,12 +290,25 @@ function applicationEntries() {
   const draft = profileDraft;
   const entries = new Map();
   for (const entry of [...(nativeHost ? applicationCatalog?.applications ?? [] : previewApplications), ...draft.extraApplications]) {
-    try { const executable = normalizeProcess(entry.executable); entries.set(executable, { ...entry, executable }); } catch { /* Unsupported file names stay out of the selector. */ }
+    try {
+      const executable = normalizeProcess(entry.executable), key = applicationKey(entry), existing = entries.get(key);
+      entries.set(key, { ...existing, ...entry, executable, running: existing?.running === true || entry.running === true, windowTitle: entry.windowTitle || existing?.windowTitle || '', icon: entry.icon || existing?.icon || '' });
+    } catch { /* Unsupported file names stay out of the selector. */ }
   }
-  for (const process of [...(nativeHost ? runningProcesses : COMMON_PROCESSES).map(normalizeProcess), ...state.profiles.flatMap(p => p.processes), ...draft.processes, ...draft.extraProcesses]) {
-    if (!entries.has(process)) entries.set(process, { name: draft.applicationNames[process] || process.replace(/\.exe$/i, ''), executable: process, source: 'running' });
+  for (const profile of [...state.profiles.filter(p => p.id !== draft.id), draft]) {
+    for (const process of profile.processes) {
+      for (const path of profile.applicationPaths?.[process] || ['']) {
+        const entry = { name: profile.applicationNames[process] || process.replace(/\.exe$/i, ''), executable: process, path, source: 'saved' };
+        const key = applicationKey(entry); if (!entries.has(key)) entries.set(key, entry);
+      }
+    }
   }
-  try { const process = normalizeProcess(draft.search); if (!entries.has(process)) entries.set(process, { name: process, executable: process, source: 'manual' }); } catch { /* Partial search is valid. */ }
+  for (const process of [...(nativeHost ? [] : COMMON_PROCESSES).map(normalizeProcess), ...state.profiles.flatMap(p => p.processes), ...draft.processes, ...draft.extraProcesses]) {
+    if (![...entries.values()].some(entry => entry.executable === process)) {
+      const entry = { name: process.replace(/\.exe$/i, ''), executable: process, path: '', source: 'running' }; entries.set(applicationKey(entry), entry);
+    }
+  }
+  try { const process = normalizeProcess(draft.search); if (![...entries.values()].some(entry => entry.executable === process)) entries.set(`${process}|`, { name: process, executable: process, source: 'manual' }); } catch { /* Partial search is valid. */ }
   return [...entries.values()];
 }
 function processOptions() {
@@ -296,12 +318,12 @@ function processOptions() {
   }
   const entries = draft.game ? draft.gameApplications ?? [] : applicationEntries();
   const search = draft.search.toLowerCase();
-  const filtered = entries.filter(entry => draft.appTab !== 'running' || (nativeHost ? runningProcesses : COMMON_PROCESSES.map(normalizeProcess)).includes(entry.executable)).filter(entry => `${entry.name} ${entry.executable} ${entry.path ?? ''}`.toLowerCase().includes(search));
+  const filtered = entries.filter(entry => draft.appTab !== 'running' || (nativeHost ? entry.running === true : COMMON_PROCESSES.map(normalizeProcess).includes(entry.executable))).filter(entry => `${entry.name} ${entry.windowTitle ?? ''} ${entry.executable} ${entry.path ?? ''}`.toLowerCase().includes(search));
   const renderEntry = entry => {
     const process = entry.executable;
-    const owner = state.profiles.find(profile => profile.id !== draft.id && profile.processes.includes(process));
+    let owner; try { owner = applicationOwner(state.profiles, draft.id, entry); } catch { return ''; }
     const safeIcon = typeof entry.icon === 'string' && entry.icon.length < 30000 && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(entry.icon);
-    return `<label class="process-option ${owner ? 'unavailable' : ''}"><input type="checkbox" data-process="${esc(process)}" ${draft.processes.includes(process) ? 'checked' : ''} ${owner ? 'disabled' : ''}>${safeIcon ? `<img class="app-icon" src="${entry.icon}" alt="">` : icon('process')}<span class="app-details"><strong>${esc(entry.name)}</strong><small>${esc(process)}${entry.path ? ` · ${esc(entry.path)}` : ''}</small></span>${owner ? `<small class="app-owner">已由「${esc(owner.name)}」使用</small>` : ''}</label>`;
+    return `<label class="process-option ${owner ? 'unavailable' : ''}"><input type="checkbox" data-process="${esc(process)}" data-application-path="${esc(entry.path || '')}" ${applicationSelected(draft, entry) ? 'checked' : ''} ${owner ? 'disabled' : ''}>${safeIcon ? `<img class="app-icon" src="${entry.icon}" alt="">` : icon('process')}<span class="app-details"><strong>${esc(draft.appTab === 'running' ? entry.windowTitle || entry.name : entry.name)}</strong><small>${esc(process)}${entry.path ? ` · ${esc(entry.path)}` : ' · 按程序名匹配'}</small></span>${owner ? `<small class="app-owner">已由「${esc(owner.name)}」使用</small>` : ''}</label>`;
   };
   if (draft.game) {
     const recommended = filtered.filter(entry => entry.recommended);
@@ -326,11 +348,11 @@ function renderProfileEditor(focusId = '') {
   focusId ||= focused?.id ?? '';
   const scroll = dialog.querySelector('.process-options')?.scrollTop ?? 0;
   dialog.className = 'profile-dialog';
-  const tags = draft.processes.map(process => '<span>' + icon('process') + '<span>' + esc(draft.applicationNames[process] || process) + '</span><button type="button" data-remove-process="' + esc(process) + '" aria-label="移除 ' + esc(process) + '">' + icon('close') + '</button></span>').join('');
+  const tags = draft.processes.flatMap(process => (draft.applicationPaths[process] || ['']).map(path => `<span title="${esc(path || '按程序名匹配所有同名应用')}">${icon('process')}<span>${esc(draft.applicationNames[process] || process)}${path ? '' : ' · 程序名'}</span><button type="button" data-remove-process="${esc(process)}" data-remove-path="${esc(path)}" aria-label="移除 ${esc(process)}">${icon('close')}</button></span>`)).join('');
   const bindingHint = draft.id === DEFAULT_PROFILE_ID ? '<p class="application-hint">默认配置用于未绑定的应用和网站；不能添加绑定，请新建配置后绑定。</p>' : '';
   const websites = draft.websites.map((keyword, index) => '<span>' + icon('search') + '<span>' + esc(keyword) + '</span><button type="button" data-remove-website="' + index + '" aria-label="移除网页关键词 ' + esc(keyword) + '">' + icon('close') + '</button></span>').join('');
-  const tabs = [['applications', '应用列表'], ['steam', 'Steam 游戏'], ['running', '正在运行']].map(([id, label]) => '<button type="button" role="tab" aria-selected="' + (draft.appTab === id) + '" data-app-tab="' + id + '">' + label + '</button>').join('');
-  const picker = draft.pickerOpen ? '<section class="process-picker"><div class="application-tabs" role="tablist" aria-label="应用来源">' + tabs + '</div><div class="process-search">' + icon('search') + '<input id="process-search" placeholder="搜索应用名称或程序文件名" value="' + esc(draft.search) + '" aria-label="搜索应用"><button class="browse-process" type="button" data-action="browse-process">手动选择 EXE</button></div>' + (draft.game ? '<div class="game-heading"><button type="button" class="text-button" data-action="back-games">← 游戏库</button><strong>' + esc(draft.game.name) + '</strong><p>已按路径和文件名挑出主程序候选。先选带“推荐”标记的游戏本体；其他程序已折叠，通常一份配置只需绑定一个游戏主程序。</p></div>' : '') + '<div class="process-options">' + processOptions() + '</div><div class="picker-footer"><span>无需启动应用 · 可多选</span><button type="button" class="text-button" data-action="refresh-apps">刷新</button><button type="button" class="text-button" data-action="finish-process">完成</button></div>' + (applicationCatalog?.warnings?.length ? '<p class="application-hint">' + esc(applicationCatalog.warnings.join('；')) + '</p>' : '') + '</section>' : '';
+  const tabs = [['applications', '应用列表'], ['steam', 'Steam 游戏'], ['running', '正在运行的应用']].map(([id, label]) => '<button type="button" role="tab" aria-selected="' + (draft.appTab === id) + '" data-app-tab="' + id + '">' + label + '</button>').join('');
+  const picker = draft.pickerOpen ? '<section class="process-picker"><div class="application-tabs" role="tablist" aria-label="应用来源">' + tabs + '</div><div class="process-search">' + icon('search') + '<input id="process-search" placeholder="搜索应用、窗口标题或 EXE" value="' + esc(draft.search) + '" aria-label="搜索应用"><button class="browse-process" type="button" data-action="browse-process">手动选择 EXE</button></div>' + (draft.game ? '<div class="game-heading"><button type="button" class="text-button" data-action="back-games">← 游戏库</button><strong>' + esc(draft.game.name) + '</strong><p>已按路径和文件名挑出主程序候选。先选带“推荐”标记的游戏本体；其他程序已折叠，通常一份配置只需绑定一个游戏主程序。</p></div>' : '') + (draft.appTab === 'running' ? '<p class="application-hint running-app-hint">只显示有窗口的应用，已隐藏后台服务与辅助进程。找不到时可使用应用列表或手动选择 EXE。</p>' : '') + '<div class="process-options">' + processOptions() + '</div><div class="picker-footer"><span>无需启动应用 · 可多选</span><button type="button" class="text-button" data-action="refresh-apps">刷新</button><button type="button" class="text-button" data-action="finish-process">完成</button></div>' + (applicationCatalog?.warnings?.length ? '<p class="application-hint">' + esc(applicationCatalog.warnings.join('；')) + '</p>' : '') + '</section>' : '';
   dialog.innerHTML = '<form id="profile-form"><div class="dialog-heading"><h2>' + (draft.isNew ? '新建配置' : '编辑配置') + '</h2><button type="button" class="icon-btn" data-dismiss aria-label="关闭配置编辑">' + icon('close') + '</button></div><div class="profile-editor-image ' + (draft.image ? 'custom' : '') + '"><img src="' + esc(imageSource(draft)) + '" alt="配置图片预览"><button class="image-upload" type="button" data-action="upload-image">' + icon('image') + ' 更换图片</button><input id="profile-image" type="file" accept="image/png,image/jpeg,image/webp" hidden>' + (draft.image ? '<button class="restore-image" type="button" data-action="restore-image">恢复默认图片</button>' : '') + '</div><label class="field-label" for="profile-name">配置名称</label><input class="text-input" id="profile-name" name="name" required maxlength="24" value="' + esc(draft.name) + '" autocomplete="off"><div class="process-heading"><span class="field-label">关联应用</span><button type="button" class="text-button" data-action="add-process">' + icon('plus') + ' 添加应用</button></div><div class="process-tags">' + tags + '</div>' + bindingHint + picker + '<section class="website-rules"><label class="field-label" for="website-keyword">网页标题关键词</label><div class="website-add"><input class="text-input" id="website-keyword" maxlength="80" placeholder="例如：哔哩哔哩、YouTube、在线文档" value="' + esc(draft.websiteInput) + '"><button class="button secondary" type="button" data-action="add-website">添加网站</button></div><p class="application-hint">按 Chrome、Edge、Firefox 等浏览器的前台标签页标题匹配，无需打开网站后再添加。网页规则优先；多个关键词命中时，最长的优先。标题不包含的域名无法匹配。</p><div class="process-tags">' + websites + '</div></section><div class="dialog-actions"><button class="button secondary" type="button" data-dismiss>取消</button><button class="button primary" type="submit" ' + (draft.imagePending ? 'disabled' : '') + '>' + (draft.imagePending ? '正在处理图片…' : draft.isNew ? '创建配置' : '保存') + '</button></div></form>';
   if (dialog.open) mountToast();
   const options = dialog.querySelector('.process-options'); if (options) options.scrollTop = scroll;
@@ -339,10 +361,29 @@ function renderProfileEditor(focusId = '') {
     if (field && field.id === focused?.id && typeof selectionStart === 'number') field.setSelectionRange(selectionStart, selectionEnd);
   }
 }
-function chooseProgramFiles() {
+function acceptProgramEntries(draft, entries) {
+  if (profileDraft !== draft || !dialog.open) return;
+  const rejected = [];
+  for (const entry of entries) {
+    try {
+      Object.assign(draft, updateApplicationBinding(draft, entry, true, state.profiles));
+      draft.extraApplications.push(entry);
+    } catch (error) { rejected.push(error.message); }
+  }
+  renderProfileEditor();
+  if (rejected.length) notify(rejected.join('；'));
+}
+async function chooseProgramFiles() {
   const draft = profileDraft;
-  if (!draft || document.querySelector('#process-files')) return;
+  if (!draft || draft.choosingPrograms || document.querySelector('#process-files')) return;
   if (draft.id === DEFAULT_PROFILE_ID) { notify(DEFAULT_BINDING_MESSAGE); return; }
+  if (nativeHost) {
+    draft.choosingPrograms = true;
+    try { acceptProgramEntries(draft, await invokeNative('choose_program_files')); }
+    catch (error) { if (profileDraft === draft && dialog.open) notify(`无法选择程序：${error}`); }
+    finally { draft.choosingPrograms = false; }
+    return;
+  }
   // Catalog and process callbacks replace the editor markup while the OS picker
   // is open. Keep this input connected outside that markup, with a bound draft.
   const input = document.createElement('input');
@@ -353,18 +394,7 @@ function chooseProgramFiles() {
     const files = [...input.files]; cleanup();
     if (profileDraft !== draft || !dialog.open) return;
     try {
-      const processes = files.map(file => normalizeProcess(file.name)); const rejected = [];
-      for (const process of processes) {
-        const owner = state.profiles.find(profile => profile.id !== draft.id && profile.processes.includes(process));
-        if (owner) rejected.push(`${process} 已由「${owner.name}」使用`);
-        else if (!draft.processes.includes(process)) {
-          if (draft.processes.length >= 32) { rejected.push('每份配置最多关联 32 个应用程序'); continue; }
-          draft.processes.push(process);
-          draft.applicationNames[process] = (applicationEntries().find(entry => entry.executable === process)?.name || process.replace(/\.exe$/i, '')).slice(0, 120);
-        }
-      }
-      draft.extraProcesses.push(...processes); renderProfileEditor();
-      if (rejected.length) notify(rejected.join('；'));
+      acceptProgramEntries(draft, files.map(file => { const executable = normalizeProcess(file.name); return { executable, name: executable.replace(/\.exe$/i, ''), path: '', source: 'manual' }; }));
     } catch (error) { notify(error.message); }
   }, { once: true });
   document.body.append(input);
@@ -400,8 +430,21 @@ function deleteProfile(id) {
   dialog.innerHTML = `<form id="delete-form" data-id="${esc(id)}"><h2>删除「${esc(profile.name)}」？</h2><p>关联应用和网页规则也会解除绑定。</p><div class="dialog-actions"><button class="button secondary" type="button" data-dismiss>取消</button><button class="button primary" type="submit">删除</button></div></form>`;
   openDialog();
 }
+app.addEventListener('toggle', aboutPage.toggle, true);
 app.addEventListener('click', async event => {
+  const projectLink = event.target.closest('.about-page a');
+  if (projectLink) {
+    if (projectLink.dataset.aboutNoop !== undefined) { event.preventDefault(); return; }
+    if (nativeHost) {
+      event.preventDefault();
+      const destinations = { 'mailto:2893653041@qq.com': 'email', 'https://github.com/zhixiao113': 'developer', 'https://github.com/zhixiao113/rapoo-control': 'repository', 'https://github.com/zhixiao113/rapoo-control/issues': 'issues', 'https://github.com/zhixiao113/rapoo-control/releases': 'releases', 'https://github.com/zhixiao113/rapoo-control/blob/main/LICENSE': 'license' };
+      const destination = destinations[projectLink.href];
+      if (destination) try { await invokeNative('open_project_link', { destination }); } catch (error) { notify('无法打开链接：' + error); }
+      return;
+    }
+  }
   const button = event.target.closest('button'); if (!button || button.disabled) return;
+  if (button.dataset.aboutAction) { aboutPage.action(button.dataset.aboutAction); return; }
   if (button.dataset.skinAction) { await cursorSkins.action(button.dataset.skinAction, button.dataset.skin); return; }
   if (button.dataset.view) { navigate(button.dataset.view); return; }
   if (button.dataset.key !== undefined) { showKeyEditor(Number(button.dataset.key)); return; }
@@ -435,7 +478,7 @@ app.addEventListener('change', async event => {
   if (event.target.id === 'pointer-range') await setPreference('pointerSpeed', Number(event.target.value));
   if (event.target.id === 'foreground-process') {
     foregroundProcess = event.target.value; const profile = profileForProcess(state, foregroundProcess);
-    if (profile) save(switchProfile(state, profile.id), `进程切换演示：${profile.name}`);
+    if (profile) save(switchProfile(state, profile.id), state.settings.switchNotification && profile.id !== state.activeId ? `已切换至：${profile.name}` : '');
     else notify(state.settings.autoSwitch ? '此进程未关联配置。' : '自动切换已关闭。');
   }
 });
@@ -454,7 +497,7 @@ dialog.addEventListener('click', event => {
   if (button.hasAttribute('data-remove-website') && profileDraft) { profileDraft.websites.splice(Number(button.dataset.removeWebsite), 1); renderProfileEditor(); return; }
   if (button.hasAttribute('data-game') && profileDraft) { void selectSteamGame(Number(button.dataset.game)); return; }
   if (button.dataset.keyTab && keyDraft) { keyDraft.mode = button.dataset.keyTab; keyDraft.capturing = false; renderKeyEditor(); dialog.querySelector(`[data-key-tab="${keyDraft.mode}"]`)?.focus(); return; }
-  if (button.dataset.removeProcess && profileDraft) { profileDraft.processes = profileDraft.processes.filter(process => process !== button.dataset.removeProcess); renderProfileEditor(); return; }
+  if (button.dataset.removeProcess && profileDraft) { Object.assign(profileDraft, updateApplicationBinding(profileDraft, {executable:button.dataset.removeProcess,path:button.dataset.removePath || ''}, false)); renderProfileEditor(); return; }
   switch (button.dataset.action) {
     case 'capture-key': keyDraft.capturing = true; keyDraft.legacyCombo = false; keyDraft.modifiers = []; keyDraft.singleKey = ''; keyDraft.disabled = false; renderKeyEditor(); dialog.querySelector('.capture-key').focus(); break;
     case 'reset-key': {
@@ -506,11 +549,12 @@ dialog.addEventListener('change', event => {
   if (event.target.id === 'disable-key' && keyDraft) keyDraft.disabled = event.target.checked;
   if (event.target.dataset.process && profileDraft) {
     const name = event.target.dataset.process;
-    const entry = (profileDraft.game ? profileDraft.gameApplications ?? [] : applicationEntries()).find(e => e.executable === name);
-    if (entry) profileDraft.applicationNames[name] = (profileDraft.game ? `${profileDraft.game.name} · ${name}` : entry.name).slice(0, 120);
-    if (event.target.checked && profileDraft.processes.length >= 32 && !profileDraft.processes.includes(name)) { event.target.checked = false; notify('每份配置最多关联 32 个应用程序。'); return; }
-    profileDraft.processes = event.target.checked ? [...new Set([...profileDraft.processes, name])] : profileDraft.processes.filter(process => process !== name);
-    renderProfileEditor(); dialog.querySelector(`[data-process="${CSS.escape(name)}"]`)?.focus();
+    const path = event.target.dataset.applicationPath || '';
+    const entry = (profileDraft.game ? profileDraft.gameApplications ?? [] : applicationEntries()).find(e => e.executable === name && (e.path || '') === path);
+    if (!entry) return;
+    try { Object.assign(profileDraft, updateApplicationBinding(profileDraft, {...entry,name:profileDraft.game ? `${profileDraft.game.name} · ${name}` : entry.name}, event.target.checked, state.profiles)); }
+    catch(error) { notify(error.message); }
+    renderProfileEditor(); dialog.querySelector(`[data-process="${CSS.escape(name)}"][data-application-path="${CSS.escape(path)}"]`)?.focus();
   }
   if (event.target.id === 'profile-image') void loadProfileImage(event.target.files[0]);
 });
@@ -541,7 +585,7 @@ dialog.addEventListener('submit', async event => {
   }
   if (event.target.id === 'profile-form' && profileDraft) {
     if (profileDraft.imagePending) { notify('请等待图片处理完成。'); return; }
-    const { id, name, image, processes, applicationNames, websites, keys, dpi, polling, pointerSpeed } = profileDraft; const profile = { id, name: name.trim(), image, processes, applicationNames, websites, keys, dpi, polling, pointerSpeed };
+    const { id, name, image, processes, applicationNames, applicationPaths, websites, keys, dpi, polling, pointerSpeed } = profileDraft; const profile = { id, name: name.trim(), image, processes, applicationNames, applicationPaths, websites, keys, dpi, polling, pointerSpeed };
     const profiles = profileDraft.isNew ? [...state.profiles, profile] : state.profiles.map(item => item.id === id ? profile : item);
     if (await save({ ...state, profiles }, '配置已保存。')) dialog.close();
   }
@@ -597,6 +641,7 @@ function adoptNativeView(view, repaint = true) {
   if (!view?.ui || view.revision < nativeRevision) return;
   if (!Number.isSafeInteger(view.revision)) throw new Error('原生配置版本无效');
   nativeRevision = view.revision; nativeAppliedId = view.applied_id;
+  if (view.binding_status && (!bindingStatus || view.binding_status.sequence >= bindingStatus.sequence)) bindingStatus = view.binding_status;
   if (Object.hasOwn(view, 'connection')) nativeSnapshot = { ...(nativeSnapshot || {}), connection: view.connection, battery: view.battery ?? null };
   state = validateState(view.ui);
   if (view.default_keys?.length === 11) nativeDefaults = [...view.default_keys];
@@ -610,9 +655,14 @@ function queueNativeView(view) {
 async function startNative() {
   try {
     if (window.__TAURI__.event?.listen) {
+      await window.__TAURI__.event.listen('update-status', event => aboutPage.accept(event.payload));
       await window.__TAURI__.event.listen('device-snapshot', event => acceptSnapshot(event.payload));
       await window.__TAURI__.event.listen('state-changed', event => queueNativeView(event.payload));
       await window.__TAURI__.event.listen('native-error', event => notify(String(event.payload)));
+      await window.__TAURI__.event.listen('binding-status', event => {
+        if (bindingStatus && event.payload.sequence <= bindingStatus.sequence) return;
+        bindingStatus = event.payload; const panel = app.querySelector('.binding-overview'); if (panel) panel.outerHTML = bindingOverview();
+      });
     }
     const stored = await invokeNative('load_state');
     if (stored?.ui) adoptNativeView(stored);
@@ -632,4 +682,4 @@ async function startNative() {
     nativeMessage = `初始化失败：${error}`; nativeReady = true; render(); notify(nativeMessage);
   }
 }
-if (nativeHost) void startNative();
+if (nativeHost) { void startNative(); if (view === 'about') void aboutPage.enter(); }

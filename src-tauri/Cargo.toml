@@ -1,6 +1,6 @@
-﻿[package]
+[package]
 name = "rapoo-control"
-version = "0.3.31"
+version = "0.3.41"
 description = "Rapoo MT760 independent client"
 edition = "2021"
 rust-version = "1.85"
@@ -13,6 +13,7 @@ tauri = { version = "2.12.3", features = ["tray-icon", "protocol-asset"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"
+semver = "1.0.28"
 image = { version = "0.25.9", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 flate2 = "1.1.10"
 crc32fast = "1.5.0"
@@ -26,12 +27,15 @@ windows = { version = "0.62.2", features = [
   "Win32_System_IO",
   "Win32_Security",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_HiDpi",
   "Win32_System_Threading",
   "Win32_System_Registry",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_GdiPlus",
   "Win32_System_LibraryLoader",
   "Win32_UI_Input",
+  "Win32_UI_Controls_Dialogs",
   "Win32_Networking_WinHttp",
   "Win32_UI_Shell",
 ] }

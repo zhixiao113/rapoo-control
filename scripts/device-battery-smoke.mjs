@@ -23,6 +23,16 @@ try {
   await page.goto(process.env.PREVIEW_URL || 'http://127.0.0.1:4173');
   await page.waitForSelector('[data-native-ready]');
   await page.getByRole('button', { name: '软件设置', exact: true }).click();
+  const noticeToggle = page.getByRole('switch', { name: '配置切换时显示提示', exact: true });
+  assert.equal(await noticeToggle.getAttribute('aria-checked'), 'true');
+  await noticeToggle.click(); assert.equal(ui.settings.switchNotification, false);
+  await page.reload(); assert.equal(await noticeToggle.getAttribute('aria-checked'), 'false');
+  await noticeToggle.click(); assert.equal(ui.settings.switchNotification, true);
+  const launcherToggle = page.getByRole('switch', { name: '启动器使用默认配置', exact: true });
+  assert.equal(await launcherToggle.getAttribute('aria-checked'), 'false');
+  await launcherToggle.click(); assert.equal(ui.settings.launcherUsesDefault, true);
+  await page.reload(); assert.equal(await launcherToggle.getAttribute('aria-checked'), 'true');
+  await launcherToggle.click(); assert.equal(ui.settings.launcherUsesDefault, false);
   const toggle = page.getByRole('switch', { name: '底部导航栏电量显示', exact: true });
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   await toggle.click(); assert.equal(ui.settings.taskbarBattery, false);

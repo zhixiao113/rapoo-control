@@ -1,3 +1,5 @@
+import { normalizeProcess, normalizeApplicationPath, applicationOwner, isLauncher } from './application-bindings.js';
+export { normalizeProcess } from './application-bindings.js';
 export const STORAGE_KEY = 'rapoo-control:v1';
 export const DPI_LEVELS = [800, 1000, 1200, 1600, 2400, 3200, 4000];
 export const POLLING_RATES = [125, 250, 500, 1000];
@@ -22,7 +24,7 @@ export const DEFAULT_KEYS = Object.freeze(['left', 'middle', 'right', '7', 'dpiC
 export const DEFAULT_PROFILE_ID = 'daily';
 export const DEFAULT_BINDING_MESSAGE = '默认配置不能绑定应用或网站，请新建配置后绑定。';
 export function clearDefaultBindings(state) {
-  const profiles = state.profiles.map(profile => profile.id === DEFAULT_PROFILE_ID ? { ...profile, processes: [], websites: [], applicationNames: {} } : profile);
+  const profiles = state.profiles.map(profile => profile.id === DEFAULT_PROFILE_ID ? { ...profile, processes: [], websites: [], applicationNames: {}, applicationPaths: {} } : profile);
   if (!profiles.some(profile => profile.id === DEFAULT_PROFILE_ID)) profiles.unshift(createProfile(DEFAULT_PROFILE_ID, '默认配置'));
   return { ...state, profiles };
 }
@@ -44,12 +46,8 @@ export function validAction(action) {
   const parts = action.slice(6).split('+'); const key = parts.pop();
   return SINGLE_KEYS.includes(key) && parts.length >= 1 && parts.length <= 4 && new Set(parts).size === parts.length && parts.every(mod => ['Ctrl', 'Shift', 'Alt', 'Win'].includes(mod));
 }
-export function normalizeProcess(value) {
-  if (typeof value !== 'string' || !/^[\p{L}\p{N}_. -]{1,96}\.exe$/iu.test(value.trim())) throw new Error('请选择 .exe 程序，或填写程序文件名。');
-  return value.trim().toLowerCase();
-}
 export const DEFAULT_PERFORMANCE = Object.freeze({ dpi: 3200, polling: 250, pointerSpeed: 10 });
-export function createProfile(id, name) { return { id, name, image: '', processes: [], applicationNames: {}, websites: [], keys: [...DEFAULT_KEYS], ...DEFAULT_PERFORMANCE }; }
+export function createProfile(id, name) { return { id, name, image: '', processes: [], applicationNames: {}, applicationPaths: {}, websites: [], keys: [...DEFAULT_KEYS], ...DEFAULT_PERFORMANCE }; }
 export function normalizeWebsite(value) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 80 || /\p{Cc}/u.test(value)) throw new Error('网页标题关键词需为 1–80 个字符。');
   return value.trim().toLowerCase();
@@ -61,13 +59,13 @@ export function connectionPresentation(snapshot, native = true) {
 }
 export function createState() {
   return { version: 3, activeId: 'daily', ...DEFAULT_PERFORMANCE,
-    settings: { releaseWindow: true, startAtLogin: false, autoSwitch: true, preserveClientProfile: true, taskbarBattery: true },
+    settings: { releaseWindow: true, startAtLogin: false, autoSwitch: true, launcherUsesDefault: false, switchNotification: true, preserveClientProfile: true, taskbarBattery: true },
     profiles: [{ ...createProfile('daily', '默认配置'), keys: [...NORMAL_MOUSE_KEYS] }, createProfile('creative', '游戏配置'), createProfile('focus', '专注模式')],
   };
 }
 export function validateState(value) {
   if (!value || ![1, 2, 3].includes(value.version) || !Array.isArray(value.profiles) || value.profiles.length < 1 || value.profiles.length > 25) throw new Error('最多保存默认配置和 24 份自定义配置。');
-  const ids = new Set(); const owners = new Map(); const websiteOwners = new Map();
+  const ids = new Set(); const websiteOwners = new Map();
   const profiles = value.profiles.map(profile => {
     if (!profile || typeof profile.id !== 'string' || !/^[\w-]{1,64}$/.test(profile.id) || ids.has(profile.id)) throw new Error('配置 ID 无效或重复。');
     ids.add(profile.id);
@@ -78,13 +76,21 @@ export function validateState(value) {
     const processes = profile.processes ?? [];
     if (!Array.isArray(processes) || processes.length > 32) throw new Error('每份配置最多绑定 32 个进程。');
     const normalized = processes.map(normalizeProcess);
-    for (const process of normalized) {
-      if (owners.has(process)) throw new Error(`${process} 已由「${owners.get(process)}」使用。`);
-      owners.set(process, profile.name.trim());
+    if (new Set(normalized).size !== normalized.length) throw new Error('关联应用重复。');
+    const rawPaths = profile.applicationPaths ?? {};
+    if (!rawPaths || typeof rawPaths !== 'object' || Array.isArray(rawPaths)) throw new Error('应用路径格式无效。');
+    const applicationPaths = {};
+    for (const [key, paths] of Object.entries(rawPaths)) {
+      const process = normalizeProcess(key);
+      if (!normalized.includes(process) || !Array.isArray(paths) || !paths.length || paths.length > 32 || Object.hasOwn(applicationPaths, process)) throw new Error('应用路径绑定无效。');
+      const values = paths.map(normalizeApplicationPath);
+      if (new Set(values).size !== values.length || values.some(path => path.split('\\').at(-1) !== process)) throw new Error('应用路径与程序文件名不一致或重复。');
+      applicationPaths[process] = values;
     }
+    if (normalized.reduce((sum, process) => sum + (applicationPaths[process]?.length || 1), 0) > 32) throw new Error('每份配置最多关联 32 个应用程序。');
     const websites = profile.websites ?? [];
     if (!Array.isArray(websites) || websites.length > 32) throw new Error('每份配置最多绑定 32 个网页标题关键词。');
-    if (profile.id === DEFAULT_PROFILE_ID && (normalized.length || websites.length || Object.keys(profile.applicationNames ?? {}).length)) throw new Error(DEFAULT_BINDING_MESSAGE);
+    if (profile.id === DEFAULT_PROFILE_ID && (normalized.length || websites.length || Object.keys(profile.applicationNames ?? {}).length || Object.keys(rawPaths).length)) throw new Error(DEFAULT_BINDING_MESSAGE);
     const normalizedWebsites = websites.map(normalizeWebsite);
     for (const keyword of normalizedWebsites) {
       if (websiteOwners.has(keyword)) throw new Error(`网页关键词「${keyword}」已由「${websiteOwners.get(keyword)}」使用。`);
@@ -99,8 +105,14 @@ export function validateState(value) {
     if (!POLLING_RATES.includes(performance.polling)) throw new Error('报告率需为 125 / 250 / 500 / 1000 Hz。');
     if (!Number.isInteger(performance.pointerSpeed) || performance.pointerSpeed < 1 || performance.pointerSpeed > 20) throw new Error('Windows 指针速度需为 1–20。');
     const name = profile.id === 'creative' && ['设计工作', '设计+工作', '设计＋工作'].includes(profile.name.trim()) ? '游戏配置' : profile.name.trim();
-    return { id: profile.id, name, image, processes: normalized, applicationNames, websites: normalizedWebsites, keys: [...profile.keys], dpi: performance.dpi, polling: performance.polling, pointerSpeed: performance.pointerSpeed };
+    return { id: profile.id, name, image, processes: normalized, applicationNames, applicationPaths, websites: normalizedWebsites, keys: [...profile.keys], dpi: performance.dpi, polling: performance.polling, pointerSpeed: performance.pointerSpeed };
   });
+  for (const [index, profile] of profiles.entries()) for (const process of profile.processes) {
+    for (const path of profile.applicationPaths[process] ?? ['']) {
+      const owner = applicationOwner(profiles.slice(0, index), profile.id, { executable: process, path });
+      if (owner) throw new Error(`${process} 已由「${owner.name}」使用。`);
+    }
+  }
   if (!ids.has(DEFAULT_PROFILE_ID)) throw new Error('默认配置不能删除。');
   if (!ids.has(value.activeId)) throw new Error('当前配置不存在。');
   const selected = profiles.find(profile => profile.id === value.activeId);
@@ -117,12 +129,15 @@ export function setProfilePreference(state, id, field, value) {
   if (!state.profiles.some(profile => profile.id === id)) throw new Error('配置不存在。');
   return validateState({ ...state, profiles: state.profiles.map(profile => profile.id === id ? { ...profile, [field]: value } : profile) });
 }
-export function profileForProcess(state, executable) {
+export function profileForProcess(state, executable, applicationPath = '') {
   if (!state.settings.autoSwitch || !executable) return null;
   const name = normalizeProcess(executable);
-  return state.profiles.find(profile => profile.id !== DEFAULT_PROFILE_ID && profile.processes.includes(name)) || state.profiles.find(profile => profile.id === DEFAULT_PROFILE_ID) || null;
+  if (state.settings.launcherUsesDefault && isLauncher(name)) return state.profiles.find(profile => profile.id === DEFAULT_PROFILE_ID) || null;
+  let path = ''; try { if (applicationPath) path = normalizeApplicationPath(applicationPath); } catch { /* An unreadable path cannot match an exact rule. */ }
+  return state.profiles.find(profile => profile.id !== DEFAULT_PROFILE_ID && profile.processes.includes(name)
+    && (!profile.applicationPaths?.[name]?.length || profile.applicationPaths[name].includes(path))) || state.profiles.find(profile => profile.id === DEFAULT_PROFILE_ID) || null;
 }
-export function profileForForeground(state, executable, title = '') {
+export function profileForForeground(state, executable, title = '', applicationPath = '') {
   if (!state.settings.autoSwitch || !executable) return null;
   const process = normalizeProcess(executable);
   if (BROWSERS.includes(process)) {
@@ -131,7 +146,7 @@ export function profileForForeground(state, executable, title = '') {
     matches.sort((a, b) => [...b.keyword].length - [...a.keyword].length);
     if (matches.length) return matches[0].profile;
   }
-  return profileForProcess(state, process);
+  return profileForProcess(state, process, applicationPath);
 }
 export function keyDiff(before, after) {
   if (before.length !== 11 || after.length !== 11) throw new Error('需要完整的 11 键配置。');

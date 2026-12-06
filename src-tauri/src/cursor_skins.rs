@@ -62,7 +62,8 @@ pub struct Downloads {
     busy: AtomicBool,
     cancel: AtomicBool,
     records: Mutex<BTreeMap<String, Download>>,
-    operation: Mutex<()>,
+    pub(crate) operation: Mutex<()>,
+    pub(crate) updating: AtomicBool,
 }
 struct BusyGuard<'a>(&'a AtomicBool);
 impl Drop for BusyGuard<'_> {
@@ -209,7 +210,13 @@ pub async fn download_cursor_skin(
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = BusyGuard(&state.busy);
         let result = match state.operation.lock() {
-            Ok(_operation) => transfer(&app, &state, &selected, &folder),
+            Ok(_operation) => {
+                if state.updating.load(Ordering::SeqCst) {
+                    Err("正在安装更新，请稍候".into())
+                } else {
+                    transfer(&app, &state, &selected, &folder)
+                }
+            }
             Err(_) => Err("皮肤操作状态异常，请重启客户端".into()),
         };
         let final_record = match result {
@@ -376,6 +383,9 @@ fn transfer(
     result
 }
 
+pub(crate) fn open_project_url(target: &str) -> Result<(), String> {
+    shell_open(target)
+}
 fn shell_open(target: &str) -> Result<(), String> {
     let target = wide(target);
     let result = unsafe {
@@ -472,6 +482,9 @@ pub async fn enable_cursor_skin(
             .operation
             .lock()
             .map_err(|_| "皮肤操作状态异常，请重启客户端")?;
+        if state.updating.load(Ordering::SeqCst) {
+            return Err("正在安装更新，请稍候".into());
+        }
         if state.busy.load(Ordering::SeqCst) {
             return Err("请先等待下载完成".into());
         }
@@ -542,6 +555,9 @@ pub async fn delete_cursor_skin(
             .operation
             .lock()
             .map_err(|_| "皮肤操作状态异常，请重启客户端")?;
+        if state.updating.load(Ordering::SeqCst) {
+            return Err("正在安装更新，请稍候".into());
+        }
         if state.busy.load(Ordering::SeqCst) {
             return Err("请先等待下载完成".into());
         }

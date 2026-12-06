@@ -251,3 +251,10 @@ html[data-busy] .status-bar { background: #edf4ff; }
 .skins-tabs button { position: relative; padding: 0 0 13px; color: #8c9bb0; font-size: 23px; line-height: 1.35; font-weight: 600; border: 0; border-radius: 0; background: none; }
 .skins-tabs button.active { color: #27384f; }
 .skins-tabs button.active::after { content: ''; position: absolute; width: 30px; height: 3px; border-radius: 2px; bottom: 0; left: 50%; transform: translateX(-50%); background: #aacfff; }
+.binding-overview { margin-top: 20px; padding: 24px; }
+.binding-overview > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.binding-overview h2 { margin: 0; font-size: 17px; }
+.binding-overview > div > span { color: #5081bb; font-size: 13px; }
+.binding-overview dl { display: grid; grid-template-columns: 84px minmax(0,1fr); gap: 12px 18px; margin: 22px 0 0; font-size: 14px; }
+.binding-overview dt, .binding-overview p { color: #8394ab; }
+.binding-overview dd { margin: 0; overflow-wrap: anywhere; }

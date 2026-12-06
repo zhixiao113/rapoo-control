@@ -96,6 +96,10 @@ pub struct Settings {
     pub release_window: bool,
     pub start_at_login: bool,
     pub auto_switch: bool,
+    #[serde(default)]
+    pub launcher_uses_default: bool,
+    #[serde(default = "enabled_by_default")]
+    pub switch_notification: bool,
     #[serde(default = "enabled_by_default")]
     pub preserve_client_profile: bool,
     #[serde(default = "enabled_by_default")]
@@ -113,6 +117,8 @@ pub struct Profile {
     pub processes: Vec<String>,
     #[serde(default)]
     pub application_names: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub application_paths: std::collections::BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub websites: Vec<String>,
     pub keys: Vec<String>,
@@ -153,9 +159,19 @@ pub struct UiState {
     pub profiles: Vec<Profile>,
 }
 impl UiState {
+    #[cfg(test)]
     fn automatic_profile(
         &self,
         process: &str,
+        title: &str,
+        client_focused: bool,
+    ) -> Option<&Profile> {
+        self.automatic_profile_at_path(process, "", title, client_focused)
+    }
+    fn automatic_profile_at_path(
+        &self,
+        process: &str,
+        path: &str,
         title: &str,
         client_focused: bool,
     ) -> Option<&Profile> {
@@ -172,15 +188,56 @@ impl UiState {
         if process.is_empty() {
             return None;
         }
-        self.matching_profile(process, title)
+        self.matching_profile_rule(process, path, title)
+            .map(|(profile, _)| profile)
     }
+    #[cfg(test)]
     fn matching_profile(&self, process: &str, title: &str) -> Option<&Profile> {
+        self.matching_profile_rule(process, "", title)
+            .map(|(profile, _)| profile)
+    }
+    fn matching_profile_rule(
+        &self,
+        process: &str,
+        path: &str,
+        title: &str,
+    ) -> Option<(&Profile, String)> {
+        let roots: Vec<_> = self
+            .profiles
+            .iter()
+            .filter(|p| p.id != "daily")
+            .flat_map(|p| p.processes.iter().cloned())
+            .collect();
+        self.matching_profile_with_ancestors(
+            process,
+            path,
+            title,
+            &platform::launcher_ancestors(&roots, path),
+        )
+    }
+    fn matching_profile_with_ancestors(
+        &self,
+        process: &str,
+        path: &str,
+        title: &str,
+        ancestors: &[crate::process_tree::Process],
+    ) -> Option<(&Profile, String)> {
         if !self.settings.auto_switch {
             return None;
         }
-        if crate::platform::is_browser(process) {
+        let process = crate::bindings::normalize_process(process).ok()?;
+        // Keep launcher bindings intact for descendants. This policy changes
+        // only the launcher foreground, before direct or inherited app rules.
+        if self.settings.launcher_uses_default && crate::bindings::is_launcher(&process) {
+            return self
+                .profiles
+                .iter()
+                .find(|p| p.id == "daily")
+                .map(|p| (p, "启动器使用默认配置".into()));
+        }
+        if crate::platform::is_browser(&process) {
             let title = title.to_lowercase();
-            let mut best: Option<(&Profile, usize)> = None;
+            let mut best: Option<(&Profile, &str)> = None;
             for profile in &self.profiles {
                 if profile.id == "daily" {
                     continue;
@@ -188,27 +245,97 @@ impl UiState {
                 for keyword in &profile.websites {
                     let length = keyword.chars().count();
                     if title.contains(keyword)
-                        && best.as_ref().is_none_or(|(_, size)| length > *size)
+                        && best
+                            .as_ref()
+                            .is_none_or(|(_, text)| length > text.chars().count())
                     {
-                        best = Some((profile, length));
+                        best = Some((profile, keyword));
                     }
                 }
             }
-            if let Some((profile, _)) = best {
-                return Some(profile);
+            if let Some((profile, keyword)) = best {
+                return Some((profile, format!("网页标题：{keyword}")));
             }
         }
+        let path = crate::bindings::normalize_path(path).ok();
         self.profiles
             .iter()
-            .find(|p| p.id != "daily" && p.processes.iter().any(|name| name == process))
-            .or_else(|| self.profiles.iter().find(|p| p.id == "daily"))
+            .find(|p| {
+                p.id != "daily"
+                    && p.processes.contains(&process)
+                    && p.application_paths
+                        .get(&process)
+                        .is_none_or(|paths| path.as_ref().is_some_and(|path| paths.contains(path)))
+            })
+            .map(|p| {
+                (
+                    p,
+                    if p.application_paths.contains_key(&process) {
+                        "程序路径"
+                    } else {
+                        "程序名称"
+                    }
+                    .into(),
+                )
+            })
+            .or_else(|| {
+                // Foreground application/title bindings always win. Only an
+                // actual ancestor's explicit binding may supply inheritance.
+                if platform::is_browser(&process) {
+                    return None;
+                }
+                ancestors.iter().find_map(|ancestor| {
+                    let name = ancestor.path.rsplit('\\').next()?;
+                    if [
+                        "explorer.exe",
+                        "cmd.exe",
+                        "powershell.exe",
+                        "pwsh.exe",
+                        "services.exe",
+                        "svchost.exe",
+                    ]
+                    .contains(&name)
+                        || platform::is_browser(name)
+                    {
+                        return None;
+                    }
+                    self.profiles
+                        .iter()
+                        .find(|p| {
+                            p.id != "daily"
+                                && p.processes.iter().any(|n| n == name)
+                                && p.application_paths
+                                    .get(name)
+                                    .is_none_or(|paths| paths.contains(&ancestor.path))
+                        })
+                        .map(|p| {
+                            (
+                                p,
+                                format!(
+                                    "启动器子程序：{}",
+                                    p.application_names
+                                        .get(name)
+                                        .map(String::as_str)
+                                        .unwrap_or(name)
+                                ),
+                            )
+                        })
+                })
+            })
+            .or_else(|| {
+                self.profiles
+                    .iter()
+                    .find(|p| p.id == "daily")
+                    .map(|p| (p, "默认回退".into()))
+            })
     }
     pub fn validate(&mut self) -> Result<(), String> {
         if ![2, 3].contains(&self.version) || self.profiles.is_empty() || self.profiles.len() > 25 {
             return Err("配置数量或版本无效".into());
         }
         let mut ids = std::collections::HashSet::new();
-        let mut owners = std::collections::HashMap::new();
+        let mut owners: std::collections::HashMap<String, Vec<(String, Vec<String>)>> =
+            std::collections::HashMap::new();
         let mut website_owners = std::collections::HashMap::new();
         for profile in &mut self.profiles {
             if self.version == 2 {
@@ -259,21 +386,62 @@ impl UiState {
             if profile.id == "daily"
                 && (!profile.processes.is_empty()
                     || !profile.websites.is_empty()
-                    || !profile.application_names.is_empty())
+                    || !profile.application_names.is_empty()
+                    || !profile.application_paths.is_empty())
             {
                 return Err("默认配置不能绑定应用或网站，请新建配置后绑定。".into());
             }
+            let mut seen = std::collections::HashSet::new();
             for process in &mut profile.processes {
-                *process = process.trim().to_lowercase();
-                if !process.ends_with(".exe")
-                    || process.len() > 200
-                    || process.contains(['/', '\\', ':', '\0'])
-                {
-                    return Err("进程文件名无效".into());
+                *process = crate::bindings::normalize_process(process)?;
+                if !seen.insert(process.clone()) {
+                    return Err("关联应用重复".into());
                 }
-                if let Some(owner) = owners.insert(process.clone(), profile.name.clone()) {
+            }
+            let mut normalized_paths = std::collections::BTreeMap::new();
+            for (process, paths) in std::mem::take(&mut profile.application_paths) {
+                let process = crate::bindings::normalize_process(&process)?;
+                if !profile.processes.contains(&process)
+                    || paths.is_empty()
+                    || paths.len() > 32
+                    || normalized_paths.contains_key(&process)
+                {
+                    return Err("应用路径绑定无效".into());
+                }
+                let mut values = Vec::new();
+                for path in paths {
+                    let path = crate::bindings::normalize_path(&path)?;
+                    if path.rsplit('\\').next() != Some(&process) || values.contains(&path) {
+                        return Err("应用路径与程序文件名不一致或重复".into());
+                    }
+                    values.push(path);
+                }
+                normalized_paths.insert(process, values);
+            }
+            profile.application_paths = normalized_paths;
+            if profile
+                .processes
+                .iter()
+                .map(|name| profile.application_paths.get(name).map_or(1, Vec::len))
+                .sum::<usize>()
+                > 32
+            {
+                return Err("每份配置最多关联32个应用程序".into());
+            }
+            for process in &profile.processes {
+                let paths = profile
+                    .application_paths
+                    .get(process)
+                    .cloned()
+                    .unwrap_or_default();
+                let scopes = owners.entry(process.clone()).or_default();
+                if let Some((owner, _)) = scopes
+                    .iter()
+                    .find(|(_, other)| crate::bindings::scopes_overlap(&paths, other))
+                {
                     return Err(format!("{process} 已由「{owner}」使用"));
                 }
+                scopes.push((profile.name.clone(), paths));
             }
             profile.application_names.retain(|process, name| {
                 profile.processes.contains(process)
@@ -367,6 +535,18 @@ pub struct StateView {
     pub revision: u64,
     pub connection: Option<crate::connection::Connection>,
     pub battery: Option<u8>,
+    pub binding_status: Option<BindingStatus>,
+}
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BindingStatus {
+    pub sequence: u64,
+    pub application: String,
+    pub path: String,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub rule: String,
+    pub phase: String,
 }
 #[derive(Clone, Serialize, Default)]
 pub struct Snapshot {
@@ -406,6 +586,9 @@ pub struct Controller {
     pub snapshot: Mutex<Snapshot>,
     pub generation: AtomicU64,
     pub opening_client: AtomicBool,
+    pub updating: AtomicBool,
+    binding: Mutex<Option<BindingStatus>>,
+    notices: Mutex<crate::switch_notice::Queue>,
     path: PathBuf,
 }
 impl Controller {
@@ -433,6 +616,7 @@ impl Controller {
                         processes: Vec::new(),
                         websites: Vec::new(),
                         application_names: Default::default(),
+                        application_paths: Default::default(),
                         keys: normal_mouse_template(&saved.default_keys),
                         dpi: 3200,
                         polling: 250,
@@ -446,6 +630,7 @@ impl Controller {
                 default.processes.clear();
                 default.websites.clear();
                 default.application_names.clear();
+                default.application_paths.clear();
             }
             ui.validate()?;
             for profile in &mut ui.profiles {
@@ -468,6 +653,9 @@ impl Controller {
             snapshot: Mutex::new(Snapshot::default()),
             generation: AtomicU64::new(0),
             opening_client: AtomicBool::new(false),
+            updating: AtomicBool::new(false),
+            binding: Mutex::new(None),
+            notices: Mutex::new(Default::default()),
             path,
         })
     }
@@ -495,6 +683,7 @@ impl Controller {
             revision: self.generation.load(Ordering::Relaxed),
             connection: snapshot.connection,
             battery: snapshot.battery,
+            binding_status: self.binding.lock().unwrap().clone(),
         }
     }
     pub fn view(&self) -> StateView {
@@ -505,6 +694,9 @@ impl Controller {
         ui.validate()?;
         normalize_default_profile(&mut ui);
         let _io = self.io.lock().unwrap();
+        if self.updating.load(Ordering::SeqCst) {
+            return Err("正在安装更新，请稍候".into());
+        }
         let mut saved = self.load();
         if saved.ui.is_some() {
             return Ok(self.view_locked());
@@ -720,6 +912,9 @@ impl Controller {
         revision: Option<u64>,
     ) -> Result<StateView, String> {
         let _io = self.io.lock().unwrap();
+        if self.updating.load(Ordering::SeqCst) {
+            return Err("正在安装更新，请稍候".into());
+        }
         if revision.is_some_and(|r| r != self.generation.load(Ordering::Relaxed)) {
             return Err("配置已在后台更新，请重试保存".into());
         }
@@ -773,8 +968,44 @@ impl Controller {
     }
     fn save_ui_locked(&self, mut ui: UiState, force: bool) -> Result<UiState, String> {
         let previous = self.load();
+        let switching = previous
+            .ui
+            .as_ref()
+            .is_some_and(|old| old.active_id != ui.active_id);
+        let enabled = previous
+            .ui
+            .as_ref()
+            .is_some_and(|old| old.settings.switch_notification);
+        let name = ui.active().name.clone();
+        let result = self.commit_ui_locked(&mut ui, force);
+        // commit includes device readback and atomic persistence. Preference
+        // edits, same-profile reapplications and initial loads are silent.
+        if switching && enabled {
+            self.notices.lock().unwrap().record(
+                &name,
+                result.as_ref().err().map(String::as_str),
+                std::time::Instant::now(),
+            );
+        }
+        result.map(|()| ui)
+    }
+    /// GUI timer reads cached state only, without waiting for device IO.
+    pub fn take_switch_notice(&self) -> Option<(bool, Option<crate::switch_notice::Notice>)> {
+        let saved = self.saved.try_lock().ok()?;
+        let enabled = saved
+            .ui
+            .as_ref()
+            .is_some_and(|ui| ui.settings.switch_notification);
+        let notice = self.notices.try_lock().ok()?.take(enabled);
+        Some((enabled, notice))
+    }
+    fn commit_ui_locked(&self, ui: &mut UiState, force: bool) -> Result<(), String> {
+        if self.updating.load(Ordering::SeqCst) {
+            return Err("正在安装更新，请稍候".into());
+        }
+        let previous = self.load();
         let old = previous.ui.as_ref();
-        validate_default_profile(&ui, old)?;
+        validate_default_profile(ui, old)?;
         ui.sync_active_preferences();
         let changed = force
             || old.is_none_or(|old| {
@@ -868,7 +1099,7 @@ impl Controller {
             snapshot.revision = revision;
             snapshot.message = "MT760 已连接".into();
         }
-        Ok(ui)
+        Ok(())
     }
     fn invalidate_applied(&self, error: &str) {
         self.saved.lock().unwrap().applied_id = None;
@@ -947,6 +1178,7 @@ impl Controller {
     pub fn auto_switch_target(
         &self,
         process: &str,
+        path: &str,
         title: &str,
         client_focused: bool,
     ) -> Option<String> {
@@ -955,8 +1187,84 @@ impl Controller {
             .unwrap()
             .ui
             .as_ref()?
-            .automatic_profile(process, title, client_focused)
+            .automatic_profile_at_path(process, path, title, client_focused)
             .map(|p| p.id.clone())
+    }
+    pub fn update_binding_status(
+        &self,
+        process: &str,
+        path: &str,
+        title: &str,
+        client_focused: bool,
+        phase: &str,
+    ) -> Option<BindingStatus> {
+        let available = {
+            let snapshot = self.snapshot.lock().unwrap();
+            snapshot.connected && snapshot.connection == Some(crate::connection::Connection::Radio)
+        };
+        let saved = self.saved.lock().unwrap();
+        let ui = saved.ui.as_ref()?;
+        let held = client_focused && ui.settings.preserve_client_profile && ui.settings.auto_switch;
+        let (profile, rule) = if !ui.settings.auto_switch {
+            (ui.active(), "自动切换已关闭".into())
+        } else if held {
+            (ui.active(), "客户端保留当前配置".into())
+        } else if client_focused {
+            (
+                ui.profiles.iter().find(|p| p.id == "daily")?,
+                "客户端回退".into(),
+            )
+        } else if process.is_empty() {
+            (ui.active(), "无法读取前台应用".into())
+        } else {
+            ui.matching_profile_rule(process, path, title)?
+        };
+        let mut previous = self.binding.lock().unwrap();
+        let mut status = BindingStatus {
+            sequence: previous.as_ref().map_or(0, |s| s.sequence),
+            application: profile
+                .application_names
+                .get(process)
+                .cloned()
+                .unwrap_or_else(|| process.into()),
+            path: path.into(),
+            profile_id: profile.id.clone(),
+            profile_name: profile.name.clone(),
+            rule,
+            phase: if !ui.settings.auto_switch {
+                "disabled"
+            } else if !available {
+                "unavailable"
+            } else if held {
+                "held"
+            } else if process.is_empty() && !client_focused {
+                "unknown"
+            } else if saved.applied_id.as_deref() == Some(&profile.id) {
+                "active"
+            } else {
+                phase
+            }
+            .into(),
+        };
+        // Preserve the last observed external app while the editor owns focus.
+        // The phase and profile still reflect the current settings and channel.
+        if held {
+            status.application = previous
+                .as_ref()
+                .map(|s| s.application.clone())
+                .unwrap_or_default();
+            status.path = previous
+                .as_ref()
+                .map(|s| s.path.clone())
+                .unwrap_or_default();
+        }
+        if previous.as_ref() == Some(&status) {
+            None
+        } else {
+            status.sequence += 1;
+            *previous = Some(status.clone());
+            Some(status)
+        }
     }
     #[cfg(test)]
     pub fn auto_switch(
@@ -966,27 +1274,34 @@ impl Controller {
         client_focused: bool,
     ) -> Result<Option<UiState>, String> {
         let _io = self.io.lock().unwrap();
-        self.auto_switch_checked(process, title, client_focused, || true)
+        self.auto_switch_checked(process, "", title, client_focused, || true)
     }
     pub fn auto_switch_current(
         &self,
         window: usize,
         process: &str,
+        path: &str,
         title: &str,
         client_focused: bool,
     ) -> (Result<Option<UiState>, String>, u64, bool) {
         let _io = self.io.lock().unwrap();
-        let current = platform::foreground_window_id() == window
-            && (title.is_empty() || platform::foreground_title() == title);
-        let result = self.auto_switch_checked(process, title, client_focused, || current);
+        let is_current = || {
+            platform::foreground_window_id() == window
+                && platform::process_path_for_window(window).as_deref() == Some(path)
+                && (title.is_empty() || platform::foreground_title() == title)
+        };
+        let initially_current = is_current();
+        let result = self.auto_switch_checked(process, path, title, client_focused, is_current);
+        let current = initially_current && is_current();
         (result, self.generation.load(Ordering::Relaxed), current)
     }
     fn auto_switch_checked(
         &self,
         process: &str,
+        path: &str,
         title: &str,
         client_focused: bool,
-        is_current: impl FnOnce() -> bool,
+        is_current: impl Fn() -> bool,
     ) -> Result<Option<UiState>, String> {
         if !is_current() {
             return Ok(None);
@@ -1003,10 +1318,16 @@ impl Controller {
         let Some(mut ui) = saved.ui else {
             return Ok(None);
         };
-        let Some(profile) = ui.automatic_profile(process, title, client_focused) else {
+        let Some(profile) = ui.automatic_profile_at_path(process, path, title, client_focused)
+        else {
             return Ok(None);
         };
         if profile.id == ui.active_id && saved.applied_id.as_ref() == Some(&ui.active_id) {
+            return Ok(None);
+        }
+        // Process ancestry collection may span a focus change. Recheck after
+        // resolving the rule, immediately before forming a device transaction.
+        if !is_current() {
             return Ok(None);
         }
         ui.active_id = profile.id.clone();
@@ -1297,6 +1618,331 @@ mod hardware_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switch_notice_is_emitted_for_failed_switch_but_not_settings_edits_or_busy_cache() {
+        let path = std::env::temp_dir().join(format!("rapoo-notices-{}.json", std::process::id()));
+        let core = Controller::new(path.clone()).unwrap();
+        let mut ui = fixture();
+        ui.validate().unwrap();
+        assert!(ui.settings.switch_notification); // Legacy settings migrate on.
+        core.saved.lock().unwrap().ui = Some(ui.clone());
+        core.snapshot.lock().unwrap().connection = Some(crate::connection::Connection::Bluetooth);
+        let saved = core.saved.lock().unwrap();
+        assert!(core.take_switch_notice().is_none());
+        drop(saved);
+        // A settings-only disk save never generates a configuration-switch OSD.
+        core.save_ui_locked(ui.clone(), false).unwrap();
+        assert!(core.take_switch_notice().unwrap().1.is_none());
+        ui.active_id = "b".into();
+        assert!(core.save_ui_locked(ui.clone(), true).is_err());
+        let (enabled, notice) = core.take_switch_notice().unwrap();
+        assert!(enabled);
+        let notice = notice.unwrap();
+        assert!(notice.failed);
+        assert!(notice.text.contains("2.4G"));
+        assert_eq!(core.load().ui.unwrap().active_id, "a");
+        core.saved
+            .lock()
+            .unwrap()
+            .ui
+            .as_mut()
+            .unwrap()
+            .settings
+            .switch_notification = false;
+        assert!(core.save_ui_locked(ui, true).is_err());
+        assert_eq!(core.take_switch_notice(), Some((false, None)));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn launcher_default_mode_preserves_bindings_and_game_inheritance() {
+        let mut ui = fixture();
+        ui.profiles[0].processes = vec!["delta_force_launcher.exe".into()];
+        ui.profiles[0].application_paths.insert(
+            "delta_force_launcher.exe".into(),
+            vec![r"e:\games\launcher\delta_force_launcher.exe".into()],
+        );
+        let mut daily = ui.profiles[1].clone();
+        daily.id = "daily".into();
+        daily.processes.clear();
+        ui.profiles.push(daily);
+        ui.validate().unwrap();
+        assert!(!ui.settings.launcher_uses_default); // Legacy settings omit it.
+        let bindings = serde_json::to_value(&ui.profiles).unwrap();
+        let launcher_path = r"e:\games\launcher\delta_force_launcher.exe";
+        let target = |ui: &UiState, process: &str, path: &str, ancestors: &[_]| {
+            ui.matching_profile_with_ancestors(process, path, "", ancestors)
+                .map(|(p, rule)| (p.id.clone(), rule))
+        };
+        assert_eq!(
+            target(&ui, "delta_force_launcher.exe", launcher_path, &[])
+                .unwrap()
+                .0,
+            "a"
+        );
+        ui.settings.launcher_uses_default = true;
+        let result = target(&ui, "DELTA_FORCE_LAUNCHER.EXE", launcher_path, &[]).unwrap();
+        assert_eq!(result, ("daily".into(), "启动器使用默认配置".into()));
+        let ancestors = vec![crate::process_tree::Process {
+            pid: 1,
+            parent: 0,
+            born: 1,
+            path: launcher_path.into(),
+        }];
+        assert_eq!(
+            target(&ui, "game.exe", r"e:\games\launcher\game.exe", &ancestors)
+                .unwrap()
+                .0,
+            "a"
+        );
+        // A second launcher in the chain also stays on the default profile.
+        assert_eq!(
+            target(
+                &ui,
+                "child_launcher.exe",
+                r"e:\child_launcher.exe",
+                &ancestors
+            )
+            .unwrap()
+            .0,
+            "daily"
+        );
+        assert_eq!(
+            target(&ui, "notepad.exe", r"c:\windows\notepad.exe", &[])
+                .unwrap()
+                .0,
+            "daily"
+        );
+        assert_eq!(
+            target(&ui, "chrome.exe", r"c:\apps\chrome.exe", &ancestors)
+                .unwrap()
+                .0,
+            "daily"
+        );
+        assert_eq!(serde_json::to_value(&ui.profiles).unwrap(), bindings);
+        let mut saved: UiState =
+            serde_json::from_value(serde_json::to_value(&ui).unwrap()).unwrap();
+        assert!(saved.settings.launcher_uses_default);
+        saved.profiles[1].processes = vec!["game.exe".into()];
+        assert_eq!(
+            target(&saved, "game.exe", r"e:\games\game.exe", &ancestors)
+                .unwrap()
+                .0,
+            "b"
+        );
+        saved.profiles[1].processes.push("notepad.exe".into());
+        assert_eq!(
+            target(&saved, "notepad.exe", r"c:\windows\notepad.exe", &[])
+                .unwrap()
+                .0,
+            "b"
+        );
+        saved.settings.auto_switch = false;
+        assert!(target(&saved, "delta_force_launcher.exe", launcher_path, &[]).is_none());
+        ui.settings.launcher_uses_default = false;
+        assert_eq!(
+            target(&ui, "delta_force_launcher.exe", launcher_path, &[])
+                .unwrap()
+                .0,
+            "a"
+        );
+        assert_eq!(
+            target(&ui, "game.exe", r"e:\games\game.exe", &ancestors)
+                .unwrap()
+                .0,
+            "a"
+        );
+    }
+
+    #[test]
+    fn launcher_descendant_inherits_but_explicit_game_and_web_rules_win() {
+        let mut ui = fixture();
+        ui.profiles[0].processes = vec!["launcher.exe".into()];
+        ui.profiles[0]
+            .application_paths
+            .insert("launcher.exe".into(), vec![r"e:\games\launcher.exe".into()]);
+        let mut daily = ui.profiles[1].clone();
+        daily.id = "daily".into();
+        daily.processes.clear();
+        ui.profiles.push(daily);
+        ui.validate().unwrap();
+        let ancestors = vec![crate::process_tree::Process {
+            pid: 1,
+            parent: 0,
+            born: 1,
+            path: r"e:\games\launcher.exe".into(),
+        }];
+        let (profile, rule) = ui
+            .matching_profile_with_ancestors("game.exe", r"e:\games\bin\game.exe", "", &ancestors)
+            .unwrap();
+        assert_eq!(profile.id, "a");
+        assert!(rule.starts_with("启动器子程序"));
+        assert_eq!(
+            ui.matching_profile_with_ancestors("notepad.exe", r"c:\windows\notepad.exe", "", &[])
+                .unwrap()
+                .0
+                .id,
+            "daily"
+        );
+        assert_eq!(
+            ui.matching_profile_with_ancestors("chrome.exe", r"c:\apps\chrome.exe", "", &ancestors)
+                .unwrap()
+                .0
+                .id,
+            "daily"
+        );
+        ui.profiles[1].processes.push("game.exe".into());
+        assert_eq!(
+            ui.matching_profile_with_ancestors(
+                "game.exe",
+                r"e:\games\bin\game.exe",
+                "",
+                &ancestors
+            )
+            .unwrap()
+            .0
+            .id,
+            "b"
+        );
+        let wrong = vec![crate::process_tree::Process {
+            path: r"f:\other\launcher.exe".into(),
+            ..ancestors[0].clone()
+        }];
+        assert_eq!(
+            ui.matching_profile_with_ancestors(
+                "othergame.exe",
+                r"e:\games\othergame.exe",
+                "",
+                &wrong
+            )
+            .unwrap()
+            .0
+            .id,
+            "daily"
+        );
+    }
+    #[test]
+    fn exact_paths_separate_installations_and_preserve_roundtrip_preferences() {
+        let mut ui = fixture();
+        ui.profiles[0].processes = vec!["Game.EXE".into()];
+        ui.profiles[1].processes = vec!["game.exe".into()];
+        ui.profiles[0]
+            .application_paths
+            .insert("GAME.EXE".into(), vec![r"C:\Games\A\Game.exe".into()]);
+        ui.profiles[1].application_paths.insert(
+            "game.exe".into(),
+            vec![r"D:\Games\B\Game.exe".into(), r"E:\Games\B\Game.exe".into()],
+        );
+        ui.validate().unwrap();
+        ui.profiles[1].dpi = 1600;
+        ui.profiles[1].polling = 1000;
+        ui.profiles[1].pointer_speed = 11;
+        for (path, expected) in [
+            (r"c:/games/a/game.exe", "a"),
+            (r"D:\Games\B\Game.exe", "b"),
+            (r"E:\Games\B\Game.exe", "b"),
+        ] {
+            let (profile, rule) = ui.matching_profile_rule("GAME.EXE", path, "").unwrap();
+            assert_eq!(profile.id, expected);
+            assert_eq!(rule, "程序路径");
+        }
+        assert!(ui.matching_profile_rule("game.exe", "", "").is_none());
+        assert!(ui
+            .matching_profile_rule("game.exe", r"F:\Other\game.exe", "")
+            .is_none());
+        let mut restored: UiState =
+            serde_json::from_slice(&serde_json::to_vec(&ui).unwrap()).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(
+            serde_json::to_value(&restored).unwrap(),
+            serde_json::to_value(&ui).unwrap()
+        );
+        restored.profiles[1].application_paths.clear();
+        assert!(restored.validate().unwrap_err().contains("已由"));
+        let mut overlap = ui.clone();
+        overlap.profiles[1]
+            .application_paths
+            .get_mut("game.exe")
+            .unwrap()
+            .push(r"c:\games\a\game.exe".into());
+        assert!(overlap.validate().unwrap_err().contains("已由"));
+        let mut malformed = ui;
+        malformed.profiles[1]
+            .application_paths
+            .insert("game.exe".into(), vec![r"c:\games\other.exe".into()]);
+        assert!(malformed.validate().is_err());
+    }
+    #[test]
+    fn binding_status_is_deduplicated_and_never_claims_unconfirmed_application() {
+        let core = Controller::new(
+            std::env::temp_dir().join(format!("rapoo-binding-status-{}.json", std::process::id())),
+        )
+        .unwrap();
+        let mut ui = fixture();
+        ui.validate().unwrap();
+        core.saved.lock().unwrap().ui = Some(ui);
+        let report = |focused| {
+            core.update_binding_status("code.exe", r"c:\apps\code.exe", "", focused, "switching")
+        };
+        let first = report(false).unwrap();
+        assert_eq!(first.phase, "unavailable");
+        assert_eq!(first.sequence, 1);
+        assert!(report(false).is_none());
+        {
+            let mut snapshot = core.snapshot.lock().unwrap();
+            snapshot.connected = true;
+            snapshot.connection = Some(crate::connection::Connection::Radio);
+        }
+        assert_eq!(report(false).unwrap().phase, "switching");
+        core.saved.lock().unwrap().applied_id = Some("a".into());
+        let active = report(false).unwrap();
+        assert_eq!(active.phase, "active");
+        assert!(active.sequence > first.sequence);
+        assert_eq!(
+            core.update_binding_status("", "", "", false, "pending")
+                .unwrap()
+                .phase,
+            "unknown"
+        );
+        assert_eq!(report(false).unwrap().phase, "active");
+        let held = report(true).unwrap();
+        assert_eq!(held.phase, "held");
+        assert_eq!(held.application, "code.exe");
+        assert_eq!(held.profile_id, "a");
+        core.snapshot.lock().unwrap().connection = Some(crate::connection::Connection::Bluetooth);
+        assert_eq!(report(true).unwrap().phase, "unavailable");
+        core.saved
+            .lock()
+            .unwrap()
+            .ui
+            .as_mut()
+            .unwrap()
+            .settings
+            .auto_switch = false;
+        assert_eq!(report(true).unwrap().phase, "disabled");
+        assert_eq!(
+            core.generation.load(Ordering::Relaxed),
+            0,
+            "status sampling must not mutate configuration revision"
+        );
+        assert!(
+            !core.path.exists(),
+            "observing matches must not persist user settings"
+        );
+    }
+    #[test]
+    fn legacy_semicolon_executable_remains_valid_after_binding_upgrade() {
+        let mut ui = fixture();
+        ui.profiles[0].processes = vec!["Foo;Bar.EXE".into()];
+        ui.validate().unwrap();
+        assert_eq!(
+            ui.matching_profile_rule("foo;bar.exe", "", "")
+                .unwrap()
+                .0
+                .id,
+            "a"
+        );
+    }
     fn fixture() -> UiState {
         serde_json::from_value(serde_json::json!({
             "version":2,"activeId":"a","dpi":2450,"polling":500,"pointerSpeed":7,
@@ -1534,10 +2180,30 @@ mod tests {
         )))
         .unwrap();
         assert!(core
-            .auto_switch_checked("game.exe", "", false, || false)
+            .auto_switch_checked("game.exe", "", "", false, || false)
             .unwrap()
             .is_none());
         assert_eq!(core.generation.load(Ordering::Relaxed), 0);
+    }
+    #[test]
+    fn foreground_changed_during_rule_resolution_never_reaches_hardware() {
+        let core = Controller::new(
+            std::env::temp_dir().join(format!("rapoo-resolve-race-{}.json", std::process::id())),
+        )
+        .unwrap();
+        let mut ui = fixture();
+        ui.validate().unwrap();
+        core.saved.lock().unwrap().ui = Some(ui);
+        let samples = std::cell::Cell::new(0);
+        let before = core.generation.load(Ordering::Relaxed);
+        let result = core.auto_switch_checked("code.exe", "", "", false, || {
+            let n = samples.get();
+            samples.set(n + 1);
+            n == 0
+        });
+        assert!(result.unwrap().is_none());
+        assert_eq!(samples.get(), 2);
+        assert_eq!(core.generation.load(Ordering::Relaxed), before);
     }
     #[test]
     fn taskbar_cached_lookup_skips_busy_state_without_waiting_or_reading_hardware() {

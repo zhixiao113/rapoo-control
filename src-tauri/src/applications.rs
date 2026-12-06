@@ -16,6 +16,10 @@ pub struct Application {
     pub icon: String,
     #[serde(default)]
     pub recommended: bool,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default, rename = "windowTitle")]
+    pub window_title: String,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Game {
@@ -27,6 +31,80 @@ pub struct Catalog {
     pub applications: Vec<Application>,
     pub games: Vec<Game>,
     pub warnings: Vec<String>,
+}
+
+pub fn choose_programs(owner: usize) -> Result<Vec<Application>, String> {
+    use windows::{
+        core::{PCWSTR, PWSTR},
+        Win32::{Foundation::HWND, UI::Controls::Dialogs::*},
+    };
+    let mut buffer = vec![0u16; 65536];
+    let filter: Vec<u16> = "应用程序 (*.exe)\0*.exe\0\0".encode_utf16().collect();
+    let title: Vec<u16> = "选择要绑定的应用\0".encode_utf16().collect();
+    let mut options = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: HWND(owner as *mut _),
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        lpstrFile: PWSTR(buffer.as_mut_ptr()),
+        nMaxFile: buffer.len() as u32,
+        Flags: OFN_ALLOWMULTISELECT
+            | OFN_EXPLORER
+            | OFN_FILEMUSTEXIST
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_DONTADDTORECENT,
+        ..Default::default()
+    };
+    unsafe {
+        if !GetOpenFileNameW(&mut options).as_bool() {
+            let code = CommDlgExtendedError();
+            return if code.0 == 0 {
+                Ok(Vec::new())
+            } else {
+                Err(format!("无法选择程序：{}", code.0))
+            };
+        }
+    }
+    parse_program_selection(&buffer)
+}
+fn parse_program_selection(buffer: &[u16]) -> Result<Vec<Application>, String> {
+    let parts: Vec<_> = buffer
+        .split(|c| *c == 0)
+        .take_while(|part| !part.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect();
+    let Some(first) = parts.first() else {
+        return Ok(Vec::new());
+    };
+    if parts.len() > 33 {
+        return Err("一次最多选择32个应用".into());
+    }
+    let paths = if parts.len() == 1 {
+        vec![first.clone()]
+    } else {
+        parts[1..]
+            .iter()
+            .map(|name| format!("{first}\\{name}"))
+            .collect()
+    };
+    paths
+        .into_iter()
+        .map(|path| {
+            let path = crate::bindings::normalize_path(&path)?;
+            let executable = path.rsplit('\\').next().unwrap().to_owned();
+            Ok(Application {
+                name: executable.trim_end_matches(".exe").into(),
+                executable,
+                path,
+                source: "manual".into(),
+                icon: String::new(),
+                recommended: false,
+                running: false,
+                window_title: String::new(),
+            })
+        })
+        .collect()
 }
 
 pub fn catalog() -> Result<Catalog, String> {
@@ -138,6 +216,8 @@ pub fn game_executables(path: &str) -> Result<Vec<Application>, String> {
                     source: "steam".into(),
                     icon: String::new(),
                     recommended: false,
+                    running: false,
+                    window_title: String::new(),
                 });
                 if found.len() >= 256 {
                     return Err("游戏程序过多，请使用手动选择 EXE".into());
@@ -187,6 +267,30 @@ pub fn game_executables(path: &str) -> Result<Vec<Application>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn program_picker_parses_full_paths_multiselect_cancel_and_invalid_selections() {
+        let parse = |text: &str| parse_program_selection(&text.encode_utf16().collect::<Vec<_>>());
+        assert!(parse("\0\0").unwrap().is_empty());
+        let single = parse("C:\\Apps\\Editor (x64).exe\0\0").unwrap();
+        assert_eq!(single[0].path, r"c:\apps\editor (x64).exe");
+        let multi = parse("D:\\Games\\My Game\0Game.exe\0Launcher.exe\0\0").unwrap();
+        assert_eq!(multi.len(), 2);
+        assert_eq!(multi[0].executable, "game.exe");
+        assert_eq!(multi[1].path, r"d:\games\my game\launcher.exe");
+        for value in [
+            "game.exe\0\0",
+            "C:\\Apps\\readme.txt\0\0",
+            "C:\\Apps\0..\\game.exe\0\0",
+        ] {
+            assert!(parse(value).is_err());
+        }
+        let mut many = String::from("C:\\Apps\0");
+        for i in 0..32 {
+            many.push_str(&format!("app{i}.exe\0"));
+        }
+        assert_eq!(parse(&format!("{many}\0")).unwrap().len(), 32);
+        assert!(parse(&format!("{many}extra.exe\0\0")).is_err());
+    }
     #[test]
     fn steam_game_scan_finds_nested_executables_without_launching_and_rejects_other_roots() {
         let temporary =

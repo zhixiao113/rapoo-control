@@ -116,7 +116,7 @@ test('external images, malformed schemas and unsafe process paths are rejected',
     s => { s.profiles[0].processes = ['C:\\program\\test.exe']; },
     s => { s.profiles[0].processes = ['test.exe', 'TEST.EXE']; },
   ]) { const state = createState(); mutate(state); assert.throws(() => validateState(state)); }
-  assert.throws(() => normalizeProcess('powershell.exe; calc.exe'));
+  assert.throws(() => normalizeProcess('"powershell.exe"; calc.exe'));
 });
 test('a single mapping change produces one diff', () => {
   const before = [...DEFAULT_KEYS]; const after = [...before]; after[6] = 'Q';
@@ -146,6 +146,35 @@ test('upgrade restores a missing default even with 24 custom profiles and preser
   assert.deepEqual(upgraded.profiles.slice(1), old.profiles);
   assert.equal(profileForForeground(upgraded, 'explorer.exe').id, 'daily');
   assert.throws(() => validateState(old), /不能删除/);
+});
+
+test('switch notices default on for old settings and explicit off survives reload', () => {
+  const state = createState();
+  assert.equal(state.settings.switchNotification, true);
+  delete state.settings.switchNotification;
+  assert.equal(validateState(state).settings.switchNotification, true);
+  state.settings.switchNotification = false;
+  const saved = validateState(JSON.parse(JSON.stringify(state)));
+  assert.equal(saved.settings.switchNotification, false);
+  assert.deepEqual(saved.profiles, state.profiles);
+});
+
+test('launcher default mode is opt-in, persists, and leaves games and ordinary apps bound', () => {
+  const ui = createState();
+  assert.equal(ui.settings.launcherUsesDefault, false);
+  delete ui.settings.launcherUsesDefault;
+  assert.equal(validateState(ui).settings.launcherUsesDefault, false);
+  ui.profiles[1].processes = ['delta_force_launcher.exe', 'steam.exe', 'game.exe', 'notepad.exe'];
+  const before = structuredClone(ui.profiles);
+  assert.equal(profileForProcess(ui, 'delta_force_launcher.exe').id, 'creative');
+  ui.settings.launcherUsesDefault = true;
+  const saved = validateState(JSON.parse(JSON.stringify(ui)));
+  assert.equal(saved.settings.launcherUsesDefault, true);
+  assert.deepEqual(saved.profiles, before);
+  for (const process of ['DELTA_FORCE_LAUNCHER.EXE', 'steam.exe']) assert.equal(profileForProcess(saved, process).id, 'daily');
+  for (const process of ['game.exe', 'notepad.exe']) assert.equal(profileForProcess(saved, process).id, 'creative');
+  saved.settings.autoSwitch = false;
+  assert.equal(profileForProcess(saved, 'delta_force_launcher.exe'), null);
 });
 
 test('client focus preservation defaults on, migrates old settings, and persists an explicit off', () => {

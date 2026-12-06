@@ -9,7 +9,12 @@ let ui = createState(), revision = 0;
 let holdGame = true, releaseGame;
 const baseline = structuredClone(ui);
 const catalog = {
-  applications: [{ name: '离线测试应用', executable: 'offline-app.exe', path: 'C:\\Apps\\offline-app.exe', source: 'installed', icon: '' }],
+  applications: [
+    { name: '离线测试应用', executable: 'offline-app.exe', path: 'C:\\Apps\\offline-app.exe', source: 'installed', icon: '' },
+    { name: '离线测试应用 第二安装', executable: 'offline-app.exe', path: 'D:\\Other\\offline-app.exe', source: 'installed', icon: '' },
+    { name: '三角洲行动', windowTitle: '三角洲行动 · 游戏大厅', executable: 'delta.exe', path: 'E:\\Games\\delta.exe', source: 'installed', running: true, icon: '' },
+    { name: '后台服务', executable: 'helper.exe', path: 'C:\\Apps\\helper.exe', source: 'running', running: false, icon: '' },
+  ],
   games: [{ name: '未启动的 Steam 游戏', path: 'D:\\SteamLibrary\\steamapps\\common\\Game' }], warnings: [],
 };
 try {
@@ -46,8 +51,13 @@ try {
   await editor.getByRole('button', { name: '添加应用', exact: true }).click();
   assert.equal(await page.locator('#process-search').evaluate(e => e === document.activeElement), true);
   await page.locator('#process-search').fill('离线测试');
-  const offline = page.locator('[data-process="offline-app.exe"]');
+  const offline = page.locator('[data-process="offline-app.exe"]').first();
   await offline.check();
+  await editor.getByRole('tab', { name: '正在运行的应用', exact: true }).click();
+  assert.equal(await page.locator('.process-option').count(), 1);
+  await page.locator('#process-search').fill('游戏大厅');
+  assert.equal(await page.locator('[data-process="delta.exe"]').count(), 1);
+  assert.equal(await page.locator('[data-process="helper.exe"]').count(), 0);
   assert.equal(await page.locator('.app-details strong').first().evaluate(e => parseFloat(getComputedStyle(e).fontSize)), 15);
   await editor.getByRole('tab', { name: 'Steam 游戏', exact: true }).click();
   await editor.getByRole('button', { name: /未启动的 Steam 游戏/ }).click();
@@ -78,6 +88,9 @@ try {
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   assert.deepEqual(ui.profiles[1].processes, ['offline-app.exe', 'game-win64-shipping.exe', 'gamelauncher.exe']);
   assert.equal(ui.profiles[1].applicationNames['offline-app.exe'], '离线测试应用');
+  assert.deepEqual(ui.profiles[1].applicationPaths['offline-app.exe'], ['c:\\apps\\offline-app.exe']);
+  assert.equal(profileForForeground(ui, 'offline-app.exe', '', 'C:\\Apps\\offline-app.exe').id, 'creative');
+  assert.equal(profileForForeground(ui, 'offline-app.exe', '', 'D:\\Other\\offline-app.exe').id, 'daily');
   assert.ok(ui.profiles[1].applicationNames['game-win64-shipping.exe'].includes('Steam 游戏'));
   assert.equal(profileForForeground(ui, 'msedge.exe', 'YouTube Music - 搜索').id, 'creative');
   assert.deepEqual(ui.profiles.map(p => [p.keys, p.dpi, p.polling, p.pointerSpeed]), baseline.profiles.map(p => [p.keys, p.dpi, p.polling, p.pointerSpeed]));
@@ -85,6 +98,7 @@ try {
   await editor.getByRole('button', { name: '添加应用', exact: true }).click();
   await page.locator('#process-search').fill('离线测试');
   assert.ok(await offline.isDisabled());
+  assert.equal(await page.locator('[data-process="offline-app.exe"]').nth(1).isDisabled(), false, 'disjoint installation can belong to another profile');
   assert.match(await editor.locator('.app-owner').textContent(), /游戏配置/);
   await page.locator('#website-keyword').fill('YOUTUBE MUSIC');
   await editor.getByRole('button', { name: '添加网站', exact: true }).click();

@@ -2522,12 +2522,13 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rapoo-control"
-version = "0.3.31"
+version = "0.3.41"
 dependencies = [
  "crc32fast",
  "flate2",
  "image",
  "resvg",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

@@ -6,6 +6,7 @@ pub struct ForegroundSample {
     pub title: String,
     pub revision: u64,
     pub window: usize,
+    pub path: String,
 }
 pub fn completed_sample(sample: ForegroundSample, current: bool) -> Option<ForegroundSample> {
     current.then_some(sample)
@@ -81,6 +82,7 @@ mod tests {
     #[test]
     fn another_window_of_the_same_app_is_not_a_completed_foreground_sample() {
         let before = ForegroundSample {
+            path: String::new(),
             process: "chrome.exe".into(),
             title: String::new(),
             revision: 3,
@@ -95,6 +97,7 @@ mod tests {
     #[test]
     fn cancelled_a_to_b_to_a_sample_is_not_marked_completed() {
         let a = ForegroundSample {
+            path: String::new(),
             process: "game.exe".into(),
             title: String::new(),
             revision: 3,

@@ -8,9 +8,13 @@ Add-Type -AssemblyName System.Drawing
 function Add-App([string]$name, [string]$target, [string]$source) {
     if (!$target -or $target.StartsWith('\\') -or [IO.Path]::GetExtension($target) -ine '.exe') { return }
     $exe = [IO.Path]::GetFileName($target).ToLowerInvariant()
-    if ($apps.ContainsKey($exe)) { return }
+    $identity = $target.ToLowerInvariant()
+    if ($apps.ContainsKey($identity)) {
+        if ($source -eq 'running') { $apps[$identity].running = $true; $apps[$identity].windowTitle = $name }
+        return
+    }
     $image = ''
-    if ($source -eq 'installed' -and $apps.Count -lt 150 -and [IO.File]::Exists($target)) {
+    if ($apps.Count -lt 200 -and [IO.File]::Exists($target)) {
         $ico = $null; $bitmap = $null; $stream = $null
         try {
             $ico = [Drawing.Icon]::ExtractAssociatedIcon($target)
@@ -22,7 +26,8 @@ function Add-App([string]$name, [string]$target, [string]$source) {
             if ($stream) { $stream.Dispose() }; if ($bitmap) { $bitmap.Dispose() }; if ($ico) { $ico.Dispose() }
         }
     }
-    $apps[$exe] = @{ name=$name; executable=$exe; path=$target; source=$source; icon=$image }
+    $apps[$identity] = @{ name=$name; executable=$exe; path=$target; source=$source; icon=$image; running=($source -eq 'running'); windowTitle='' }
+    if ($source -eq 'running') { $apps[$identity].windowTitle = $name }
 }
 $shell = New-Object -ComObject WScript.Shell
 if (!$shell) { $warnings.Add('无法读取开始菜单，可手动选择 EXE。') }
@@ -47,10 +52,10 @@ foreach ($key in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths', 
         Add-App $name $target 'installed'
     }
 }
-foreach ($process in (Get-Process | Select-Object -First 600)) {
+foreach ($process in (Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ![string]::IsNullOrWhiteSpace($_.MainWindowTitle) } | Select-Object -First 150)) {
     $target = $process.Path
     if (!$target) { continue }
-    $name = $process.Description
+    $name = $process.MainWindowTitle
     if (!$name) { $name = $process.ProcessName }
     Add-App $name $target 'running'
 }

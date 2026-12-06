@@ -3,6 +3,7 @@ mod actions;
 mod applications;
 mod auto_switch;
 mod battery;
+mod bindings;
 mod connection;
 mod controller;
 mod cursor_package;
@@ -12,10 +13,15 @@ mod cursor_skins;
 mod cursor_thumbnail;
 mod hid;
 mod platform;
+mod process_tree;
 mod protocol;
+mod switch_notice;
+mod switch_popup;
 mod taskbar;
 #[cfg(debug_assertions)]
 mod taskbar_lifecycle;
+mod update_install;
+mod updater;
 
 use controller::{Controller, Snapshot, StateView, UiState, NORMAL_MOUSE_KEYS};
 use std::{
@@ -114,6 +120,18 @@ async fn list_applications() -> Result<applications::Catalog, String> {
 #[tauri::command]
 async fn list_game_executables(path: String) -> Result<Vec<applications::Application>, String> {
     task(move || applications::game_executables(&path)).await?
+}
+#[tauri::command]
+async fn choose_program_files(
+    app: tauri::AppHandle,
+) -> Result<Vec<applications::Application>, String> {
+    let owner = app
+        .get_webview_window("main")
+        .ok_or("设置窗口未打开")?
+        .hwnd()
+        .map_err(|e| e.to_string())?
+        .0 as usize;
+    task(move || applications::choose_programs(owner)).await?
 }
 
 fn open_window(app: &tauri::AppHandle) -> Result<(), String> {
@@ -266,16 +284,22 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
         let mut configuration_at = Instant::now();
         let mut connection_at = Instant::now();
         let mut previous = None;
+        let mut previous_target = None;
         let mut title_rules = false;
         let mut preserve_client_profile = true;
         let mut fallback = auto_switch::DefaultFallback::default();
         let mut title_generation = u64::MAX;
         let mut window_id = usize::MAX;
         let mut process = String::new();
+        let mut process_path = String::new();
+        let mut path_at = Instant::now();
         let mut retry_at: Option<Instant> = None;
         let mut last_error = String::new();
         loop {
             std::thread::sleep(Duration::from_millis(100));
+            if core.updating.load(Ordering::SeqCst) {
+                continue;
+            }
             if let Some(completed) = work.poll() {
                 match completed {
                     Ok(Completion::Battery(snapshot)) => {
@@ -298,6 +322,9 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                         current,
                     }) => {
                         previous = auto_switch::completed_sample(sample, current);
+                        if !current {
+                            window_id = usize::MAX;
+                        }
                         match result {
                             Ok(Some(_)) => {
                                 if app.get_webview_window("main").is_some() {
@@ -353,9 +380,12 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                 window_id = usize::MAX;
                 previous = None;
                 retry_at = None;
-            } else if window_id != current_window {
-                process = platform::foreground().unwrap_or_default();
+            } else if window_id != current_window || Instant::now() >= path_at {
+                process_path =
+                    platform::process_path_for_window(current_window).unwrap_or_default();
+                process = process_path.rsplit('\\').next().unwrap_or("").to_owned();
                 window_id = current_window;
+                path_at = Instant::now() + Duration::from_secs(1);
             }
             let title = if !client_focused && title_rules && platform::is_browser(&process) {
                 platform::foreground_title()
@@ -367,17 +397,35 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
             let target = if hold_client {
                 None
             } else {
-                core.auto_switch_target(&process, &title, client_focused)
+                core.auto_switch_target(&process, &process_path, &title, client_focused)
             };
             let target_ready =
                 fallback.ready(target.as_deref(), preserve_client_profile, Instant::now());
+            if target != previous_target {
+                previous = None;
+                previous_target = target.clone();
+            }
             let sample = auto_switch::ForegroundSample {
                 process: process.clone(),
                 title: title.clone(),
                 revision: generation,
                 window: current_window,
+                path: process_path.clone(),
             };
+            let phase = if retry_at.is_some() {
+                "error"
+            } else if !target_ready {
+                "pending"
+            } else {
+                "switching"
+            };
+            if let Some(status) =
+                core.update_binding_status(&process, &process_path, &title, client_focused, phase)
+            {
+                let _ = app.emit("binding-status", &status);
+            }
             if !hold_client
+                && (!process.is_empty() || client_focused)
                 && !work.busy()
                 && target_ready
                 && (previous.as_ref() != Some(&sample)
@@ -390,6 +438,7 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                     let (result, revision, current) = device_core.auto_switch_current(
                         current_window,
                         &sample.process,
+                        &sample.path,
                         &sample.title,
                         client_focused,
                     );
@@ -485,6 +534,16 @@ fn restore_normal_default(app_data: std::path::PathBuf) -> Result<serde_json::Va
 }
 
 fn main() {
+    if update_install::dispatch() {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|s| s == "--update-network-smoke") {
+        let result = updater::network_probe();
+        let _ = std::fs::create_dir_all("artifacts");
+        let _ = std::fs::write("artifacts/update-network-results.json", serde_json::to_vec_pretty(&serde_json::json!({"ok":result.is_ok(),"result":result.as_ref().ok(),"error":result.as_ref().err()})).unwrap());
+        return;
+    }
     #[cfg(debug_assertions)]
     if std::env::args().any(|arg| arg == "--configuration-read-check") {
         let result = (|| -> Result<Vec<Snapshot>, String> {
@@ -662,6 +721,7 @@ fn main() {
             app.manage(core.clone());
             app.manage(Arc::new(cursor_skins::Downloads::default()));
             app.manage(Arc::new(cursor_previews::PreviewCache::default()));
+            app.manage(Arc::new(updater::Updater::default()));
             tray(app)?;
             let display_core = core.clone();
             let display_app = app.handle().clone();
@@ -674,6 +734,10 @@ fn main() {
                 },
             )
             .map_err(std::io::Error::other)?;
+            let notice_core = core.clone();
+            if let Err(error) = switch_popup::start(move || notice_core.take_switch_notice()) {
+                log(&format!("配置提示启动失败：{error}"));
+            }
             background(app.handle().clone(), core, instance.clone());
             if !background_start {
                 open_window(app.handle()).map_err(std::io::Error::other)?;
@@ -702,6 +766,13 @@ fn main() {
             list_processes,
             list_applications,
             list_game_executables,
+            choose_program_files,
+            updater::update_status,
+            updater::check_updates,
+            updater::download_update,
+            updater::cancel_update,
+            updater::install_update,
+            updater::open_project_link,
             cursor_skins::cursor_skin_status,
             cursor_previews::cursor_skin_preview,
             cursor_skins::download_cursor_skin,
@@ -716,7 +787,13 @@ fn main() {
         .build(tauri::generate_context!());
     match result {
         Ok(app) => app.run(|_, event| {
+            if let tauri::RunEvent::Ready = event {
+                if let Err(error) = update_install::confirm_startup() {
+                    log(&format!("更新启动确认失败：{error}"));
+                }
+            }
             if let tauri::RunEvent::Exit = event {
+                switch_popup::stop();
                 taskbar::stop();
             }
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {

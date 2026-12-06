@@ -140,9 +140,9 @@ pub fn set_pointer_speed(value: u32) -> Result<u32, String> {
     }
     Ok(readback)
 }
-pub fn foreground() -> Option<String> {
+pub fn process_path_for_window(window_id: usize) -> Option<String> {
     unsafe {
-        let window = GetForegroundWindow();
+        let window = HWND(window_id as *mut c_void);
         if window.0.is_null() {
             return None;
         }
@@ -158,11 +158,141 @@ pub fn foreground() -> Option<String> {
             &mut size,
         )
         .ok()?;
-        String::from_utf16_lossy(&buffer[..size as usize])
-            .rsplit('\\')
-            .next()
-            .map(str::to_lowercase)
+        crate::bindings::normalize_path(&String::from_utf16_lossy(&buffer[..size as usize])).ok()
     }
+}
+pub fn launcher_ancestors(
+    roots: &[String],
+    expected_path: &str,
+) -> Vec<crate::process_tree::Process> {
+    use std::{
+        collections::HashSet,
+        sync::{Mutex, OnceLock},
+        time::{Duration, Instant},
+    };
+    struct Cache {
+        tree: crate::process_tree::Tree,
+        refreshed: Instant,
+        roots: Vec<String>,
+    }
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(Cache {
+            tree: Default::default(),
+            refreshed: Instant::now() - Duration::from_secs(2),
+            roots: Vec::new(),
+        })
+    });
+    let Ok(mut cache) = cache.lock() else {
+        return Vec::new();
+    };
+    // SAFETY: Windows fills owned, bounded buffers. Kernel and snapshot handles
+    // are scoped by Handle; no target process memory is accessed.
+    unsafe {
+        let mut foreground_pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut foreground_pid));
+        let Some((born, path)) = process_identity(foreground_pid) else {
+            return Vec::new();
+        };
+        if expected_path.is_empty() || path != expected_path {
+            return Vec::new();
+        }
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        if cache.roots != roots || cache.refreshed.elapsed() >= Duration::from_secs(1) {
+            let Ok(raw) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return Vec::new();
+            };
+            let snapshot = Handle(raw);
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut live = HashSet::new();
+            let mut entries = Vec::new();
+            if Process32FirstW(snapshot.0, &mut entry).is_ok() {
+                loop {
+                    live.insert(entry.th32ProcessID);
+                    let end = entry
+                        .szExeFile
+                        .iter()
+                        .position(|v| *v == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    entries.push((
+                        entry.th32ProcessID,
+                        entry.th32ParentProcessID,
+                        String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase(),
+                    ));
+                    if live.len() >= 8192 || Process32NextW(snapshot.0, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let mut selected = if cache.roots == roots {
+                cache.tree.tracked()
+            } else {
+                HashSet::new()
+            };
+            for (pid, _, name) in &entries {
+                if roots.contains(name) {
+                    selected.insert(*pid);
+                }
+            }
+            for _ in 0..24 {
+                let count = selected.len();
+                for (pid, parent, _) in &entries {
+                    if selected.contains(parent) {
+                        selected.insert(*pid);
+                    }
+                }
+                if count == selected.len() {
+                    break;
+                }
+            }
+            let processes = entries
+                .into_iter()
+                .filter(|(pid, _, _)| selected.contains(pid))
+                .filter_map(|(pid, parent, _)| {
+                    process_identity(pid).map(|(born, path)| crate::process_tree::Process {
+                        pid,
+                        parent,
+                        born,
+                        path,
+                    })
+                })
+                .collect();
+            cache.tree.refresh(processes, &live);
+            cache.refreshed = Instant::now();
+            cache.roots = roots.to_vec();
+        }
+        cache.tree.ancestors(foreground_pid, born)
+    }
+}
+unsafe fn process_identity(pid: u32) -> Option<(u64, String)> {
+    // SAFETY: query-only owned process handle and valid FILETIME/path buffers.
+    use windows::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
+    let process = Handle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+    let mut born = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    GetProcessTimes(process.0, &mut born, &mut exit, &mut kernel, &mut user).ok()?;
+    let mut buffer = vec![0u16; 32768];
+    let mut len = buffer.len() as u32;
+    QueryFullProcessImageNameW(
+        process.0,
+        PROCESS_NAME_WIN32,
+        PWSTR(buffer.as_mut_ptr()),
+        &mut len,
+    )
+    .ok()?;
+    let path =
+        crate::bindings::normalize_path(&String::from_utf16_lossy(&buffer[..len as usize])).ok()?;
+    Some((
+        (u64::from(born.dwHighDateTime) << 32) | u64::from(born.dwLowDateTime),
+        path,
+    ))
 }
 pub fn processes() -> Result<Vec<String>, String> {
     unsafe {
@@ -293,11 +423,18 @@ mod focus_tests {
             )
             .unwrap();
             let result = [root, child, dialog].map(|window| is_client_window(window.0 as usize));
+            let paths =
+                [root, child, dialog].map(|window| process_path_for_window(window.0 as usize));
             let desktop_is_client = is_client_window(GetDesktopWindow().0 as usize);
             DestroyWindow(dialog).unwrap();
             DestroyWindow(child).unwrap();
             DestroyWindow(root).unwrap();
             assert_eq!(result, [true, true, true]);
+            let executable =
+                crate::bindings::normalize_path(std::env::current_exe().unwrap().to_str().unwrap())
+                    .unwrap();
+            assert!(paths.iter().all(|path| path.as_ref() == Some(&executable)));
+            assert!(process_path_for_window(0).is_none());
             assert!(!desktop_is_client);
             assert!(!is_client_window(0));
         }
