@@ -259,3 +259,4 @@ html[data-busy] .status-bar { background: #edf4ff; }
 .binding-overview dt, .binding-overview p { color: #8394ab; }
 .binding-overview dd { margin: 0; overflow-wrap: anywhere; }
 .battery-threshold { width: 110px; flex: 0 0 110px; }
+.native-settings + .settings-card, .process-preview + .settings-card { margin-top: 22px; }

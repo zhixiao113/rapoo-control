@@ -1,4 +1,22 @@
 use core::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
+static DEVICE_EPOCH: AtomicU64 = AtomicU64::new(0);
+pub fn device_epoch() -> u64 {
+    DEVICE_EPOCH.load(Ordering::Relaxed)
+}
+pub fn note_device_event(message: u32, code: usize) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WM_DEVICECHANGE, WM_POWERBROADCAST,
+    };
+    // DBT_DEVNODES_CHANGED is broadcast to top-level windows. The existing OSD
+    // owns that window even while hidden; no extra helper or UI is required.
+    if (message == WM_DEVICECHANGE && code == 0x0007)
+        || (message == WM_POWERBROADCAST
+            && (code == PBT_APMRESUMEAUTOMATIC as usize || code == PBT_APMRESUMESUSPEND as usize))
+    {
+        DEVICE_EPOCH.fetch_add(1, Ordering::Relaxed);
+    }
+}
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0,

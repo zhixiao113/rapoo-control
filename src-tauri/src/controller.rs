@@ -754,6 +754,16 @@ impl Controller {
         let _io = self.io.try_lock().ok()?;
         Some(self.read_locked())
     }
+    pub fn recover_after_wake(&self) -> Option<Snapshot> {
+        let _io = self.io.try_lock().ok()?;
+        if self.updating.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.invalidate_applied("设备连接或电源状态发生变化");
+        // Read first, then the ordinary foreground worker reconciles the latest
+        // target (or the manually locked profile). Never persist a stale cache.
+        Some(self.read_locked())
+    }
     fn read_locked(&self) -> Snapshot {
         let mut radio_replied = false;
         let result =

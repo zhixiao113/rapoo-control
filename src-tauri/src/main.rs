@@ -244,13 +244,18 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let menu = Menu::with_items(app, &[&open, &lock, &quit])?;
+    let lock_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut builder = TrayIconBuilder::new()
         .tooltip("Rapoo Control · MT760")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "profile-lock" => {
+                if lock_pending.swap(true, Ordering::Relaxed) {
+                    return;
+                }
                 let _ = lock.set_enabled(false);
+                let pending = lock_pending.clone();
                 let app = app.clone();
                 let core = app.state::<Arc<Controller>>().inner().clone();
                 let lock = lock.clone();
@@ -273,6 +278,7 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
                             let _ = app.emit("native-error", message);
                         }
                     }
+                    pending.store(false, Ordering::Relaxed);
                     let _ = lock.set_enabled(true);
                 });
             }
@@ -308,6 +314,11 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
     enum Completion {
         Battery(Option<Snapshot>),
         Configuration(Option<Snapshot>),
+        Connection(Option<Snapshot>),
+        Recovery {
+            epoch: u64,
+            snapshot: Option<Snapshot>,
+        },
         Switch {
             sample: auto_switch::ForegroundSample,
             result: Result<Option<UiState>, String>,
@@ -316,6 +327,7 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
     }
     std::thread::spawn(move || {
         let mut work = auto_switch::BackgroundTask::new();
+        let mut recovery = auto_switch::RecoveryGate::new(platform::device_epoch());
         let mut battery_at = Instant::now();
         let mut configuration_at = Instant::now();
         let mut connection_at = Instant::now();
@@ -336,8 +348,41 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
             if core.updating.load(Ordering::SeqCst) {
                 continue;
             }
+            if recovery.observe(platform::device_epoch(), Instant::now()) {
+                window_id = usize::MAX;
+                previous = None;
+                previous_target = None;
+                retry_at = None;
+                fallback = auto_switch::DefaultFallback::default();
+            }
             if let Some(completed) = work.poll() {
                 match completed {
+                    Ok(Completion::Connection(snapshot)) => {
+                        connection_at = Instant::now() + Duration::from_secs(3);
+                        if let Some(snapshot) = snapshot {
+                            battery_at = Instant::now();
+                            configuration_at = Instant::now();
+                            let _ = app.emit("device-snapshot", &snapshot);
+                        }
+                    }
+                    Ok(Completion::Recovery { epoch, snapshot }) => {
+                        let ready = snapshot.as_ref().is_some_and(|snapshot| {
+                            snapshot.connection.is_some_and(|mode| {
+                                mode != connection::Connection::Radio || snapshot.connected
+                            })
+                        });
+                        recovery.complete(epoch, ready, Instant::now());
+                        if let Some(snapshot) = snapshot {
+                            previous = None;
+                            window_id = usize::MAX;
+                            retry_at = None;
+                            let delay = Duration::from_secs(if ready { 30 } else { 5 });
+                            battery_at = Instant::now() + delay;
+                            configuration_at = Instant::now() + delay;
+                            connection_at = Instant::now();
+                            let _ = app.emit("device-snapshot", &snapshot);
+                        }
+                    }
                     Ok(Completion::Battery(snapshot)) => {
                         battery_at = Instant::now()
                             + Duration::from_secs(if snapshot.is_some() { 30 } else { 1 });
@@ -388,6 +433,15 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                         log(&error);
                         retry_at = Some(Instant::now() + Duration::from_secs(1));
                     }
+                }
+            }
+            if !work.busy() {
+                if let Some(epoch) = recovery.ready(Instant::now()) {
+                    let device_core = core.clone();
+                    work.start(move || Completion::Recovery {
+                        epoch,
+                        snapshot: device_core.recover_after_wake(),
+                    });
                 }
             }
             if instance.take_open_request() {
@@ -461,6 +515,7 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                 let _ = app.emit("binding-status", &status);
             }
             if !hold_client
+                && !recovery.pending()
                 && (!process.is_empty() || client_focused)
                 && !work.busy()
                 && target_ready
@@ -486,24 +541,19 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                     }
                 });
             }
-            if !work.busy() && Instant::now() >= battery_at {
+            if !work.busy() && !recovery.pending() && Instant::now() >= battery_at {
                 let device_core = core.clone();
                 work.start(move || Completion::Battery(device_core.refresh_battery()));
             }
             // Full audits remain available for physical DPI/external changes,
             // but run only in an idle worker slot, after switching and battery.
-            if !work.busy() && Instant::now() >= configuration_at {
+            if !work.busy() && !recovery.pending() && Instant::now() >= connection_at {
+                let device_core = core.clone();
+                work.start(move || Completion::Connection(device_core.refresh_connection()));
+            }
+            if !work.busy() && !recovery.pending() && Instant::now() >= configuration_at {
                 let device_core = core.clone();
                 work.start(move || Completion::Configuration(device_core.refresh_configuration()));
-            }
-            if Instant::now() >= connection_at {
-                if let Some(snapshot) = core.refresh_connection() {
-                    if snapshot.connection == Some(connection::Connection::Bluetooth) {
-                        battery_at = Instant::now();
-                    }
-                    let _ = app.emit("device-snapshot", &snapshot);
-                }
-                connection_at = Instant::now() + Duration::from_secs(3);
             }
         }
     });

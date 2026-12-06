@@ -12,6 +12,50 @@ pub fn completed_sample(sample: ForegroundSample, current: bool) -> Option<Foreg
     current.then_some(sample)
 }
 
+/// Coalesce device broadcasts and resume events. An event arriving while a
+/// recovery is running remains pending until that newer epoch is processed.
+pub struct RecoveryGate {
+    observed: u64,
+    pending: Option<(u64, Instant)>,
+    attempts: u8,
+}
+impl RecoveryGate {
+    pub fn new(epoch: u64) -> Self {
+        Self {
+            observed: epoch,
+            pending: None,
+            attempts: 0,
+        }
+    }
+    pub fn observe(&mut self, epoch: u64, now: Instant) -> bool {
+        if epoch == self.observed {
+            return false;
+        }
+        self.observed = epoch;
+        self.attempts = 0;
+        self.pending = Some((epoch, now + Duration::from_millis(500)));
+        true
+    }
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub fn ready(&self, now: Instant) -> Option<u64> {
+        self.pending
+            .filter(|(_, due)| now >= *due)
+            .map(|(epoch, _)| epoch)
+    }
+    pub fn complete(&mut self, epoch: u64, read: bool, now: Instant) {
+        if self.pending.is_some_and(|(pending, _)| pending == epoch) {
+            self.attempts += 1;
+            self.pending = if read || self.attempts >= 3 {
+                None
+            } else {
+                Some((epoch, now + Duration::from_secs(1)))
+            };
+        }
+    }
+}
+
 /// One device job at a time. The caller keeps sampling foreground state and
 /// schedules the latest sample after this slot completes; no stale FIFO.
 pub struct BackgroundTask<T> {
@@ -79,6 +123,33 @@ impl DefaultFallback {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_coalesces_broadcasts_without_losing_new_events_during_slow_work() {
+        let now = Instant::now();
+        let mut gate = RecoveryGate::new(0);
+        assert!(gate.observe(1, now));
+        assert_eq!(gate.ready(now + Duration::from_millis(499)), None);
+        assert_eq!(gate.ready(now + Duration::from_millis(500)), Some(1));
+        assert!(gate.observe(2, now + Duration::from_millis(600)));
+        gate.complete(1, true, now + Duration::from_millis(700));
+        assert!(gate.pending());
+        assert_eq!(gate.ready(now + Duration::from_millis(1100)), Some(2));
+        gate.complete(2, false, now + Duration::from_millis(1100));
+        assert_eq!(gate.ready(now + Duration::from_millis(2099)), None);
+        assert_eq!(gate.ready(now + Duration::from_millis(2100)), Some(2));
+        gate.complete(2, true, now + Duration::from_millis(2100));
+        assert!(!gate.pending());
+        assert!(!gate.observe(2, now + Duration::from_secs(10)));
+        assert!(gate.observe(3, now + Duration::from_secs(11)));
+        for second in [12, 13, 14] {
+            assert_eq!(gate.ready(now + Duration::from_secs(second)), Some(3));
+            gate.complete(3, false, now + Duration::from_secs(second));
+        }
+        assert!(
+            !gate.pending(),
+            "an unplugged device must not retry forever"
+        );
+    }
     #[test]
     fn another_window_of_the_same_app_is_not_a_completed_foreground_sample() {
         let before = ForegroundSample {

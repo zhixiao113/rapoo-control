@@ -196,7 +196,12 @@ fn tick() {
                     p.deferred = Some(notice);
                     None
                 }
-                Some(notice) => Some(notice),
+                Some(notice) => {
+                    if notice.kind == Kind::Switch {
+                        p.deferred = None;
+                    }
+                    Some(notice)
+                }
                 None if matches!(p.phase, Phase::Idle) => p.deferred.take(),
                 None => None,
             };
@@ -710,6 +715,7 @@ unsafe fn text(
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::platform::note_device_event(message, wp.0);
     match message {
         WM_TIMER if wp.0 == TIMER => {
             tick();
@@ -884,6 +890,31 @@ mod tests {
                 POPUP.with(|p| p.borrow().as_ref().unwrap().shown.as_ref().unwrap().kind),
                 Kind::Switch
             );
+            // A newer result arriving exactly after the battery fade replaces
+            // the deferred result, which must never replay afterwards.
+            let old = POPUP.with(|p| p.borrow().as_ref().unwrap().shown.clone().unwrap());
+            *queue.borrow_mut() = Some(Notice::battery(10));
+            tick();
+            *queue.borrow_mut() = Some(old.clone());
+            tick();
+            POPUP.with(|p| {
+                p.borrow_mut().as_mut().unwrap().phase =
+                    Phase::Out(Instant::now() - Duration::from_secs(1))
+            });
+            tick();
+            *queue.borrow_mut() = Some(Notice {
+                name: "最新配置".into(),
+                ..old
+            });
+            tick();
+            assert!(POPUP.with(|p| p.borrow().as_ref().unwrap().deferred.is_none()));
+            POPUP.with(|p| {
+                p.borrow_mut().as_mut().unwrap().phase =
+                    Phase::Out(Instant::now() - Duration::from_secs(1))
+            });
+            tick();
+            tick();
+            assert!(!IsWindowVisible(window).as_bool());
             enabled.set(false);
             tick();
             assert!(!IsWindowVisible(window).as_bool());
@@ -892,6 +923,17 @@ mod tests {
                 TIMER_SLOW
             );
             assert_eq!(GetForegroundWindow(), foreground);
+            let epoch = crate::platform::device_epoch();
+            let _ = SendMessageW(
+                window,
+                WM_POWERBROADCAST,
+                Some(WPARAM(PBT_APMRESUMEAUTOMATIC as usize)),
+                None,
+            );
+            assert!(crate::platform::device_epoch() > epoch);
+            let epoch = crate::platform::device_epoch();
+            let _ = SendMessageW(window, WM_DEVICECHANGE, Some(WPARAM(0x0007)), None);
+            assert!(crate::platform::device_epoch() > epoch);
             stop();
             assert!(!IsWindow(Some(window)).as_bool());
         }
