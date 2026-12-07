@@ -17,6 +17,8 @@ mod low_battery;
 mod platform;
 mod process_tree;
 mod protocol;
+#[cfg(debug_assertions)]
+mod resource_probe;
 mod switch_notice;
 mod switch_popup;
 mod taskbar;
@@ -190,7 +192,13 @@ fn open_lifecycle_window(app: &tauri::AppHandle) -> Result<(), String> {
 }
 fn close_window(app: &tauri::AppHandle, core: &Controller) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
-        let release = core.load().ui.is_none_or(|ui| ui.settings.release_window);
+        let release = core
+            .saved
+            .lock()
+            .unwrap()
+            .ui
+            .as_ref()
+            .is_none_or(|ui| ui.settings.release_window);
         if release {
             window.destroy().map_err(|e| e.to_string())?;
         } else {
@@ -625,6 +633,11 @@ fn restore_normal_default(app_data: std::path::PathBuf) -> Result<serde_json::Va
 
 fn main() {
     if update_install::dispatch() {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--resource-probe") {
+        resource_probe::run();
         return;
     }
     #[cfg(debug_assertions)]

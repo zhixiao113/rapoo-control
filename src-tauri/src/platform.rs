@@ -183,6 +183,11 @@ pub fn launcher_ancestors(
     roots: &[String],
     expected_path: &str,
 ) -> Vec<crate::process_tree::Process> {
+    // Neither an unbound setup nor an unknown foreground path can inherit a
+    // launcher rule. Avoid opening a process and allocating its path buffer.
+    if roots.is_empty() || expected_path.is_empty() {
+        return Vec::new();
+    }
     use std::{
         collections::HashSet,
         sync::{Mutex, OnceLock},
@@ -212,10 +217,7 @@ pub fn launcher_ancestors(
         let Some((born, path)) = process_identity(foreground_pid) else {
             return Vec::new();
         };
-        if expected_path.is_empty() || path != expected_path {
-            return Vec::new();
-        }
-        if roots.is_empty() {
+        if path != expected_path {
             return Vec::new();
         }
         if cache.roots != roots || cache.refreshed.elapsed() >= Duration::from_secs(1) {

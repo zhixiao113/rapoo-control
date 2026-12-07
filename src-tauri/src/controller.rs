@@ -1392,29 +1392,33 @@ impl Controller {
         let client_focused = client_focused
             || self.opening_client.load(Ordering::Relaxed)
             || platform::is_client_window(platform::foreground_window_id());
-        let saved = self.load();
-        let Some(mut ui) = saved.ui else {
-            return Ok(None);
+        // Idle foreground checks must not clone every profile cover. Borrow
+        // the saved state until a real transaction is known to be necessary.
+        let (mut ui, target) = {
+            let saved = self.saved.lock().unwrap();
+            let Some(ui) = saved.ui.as_ref() else {
+                return Ok(None);
+            };
+            let profile = if self.profile_locked.load(Ordering::Relaxed) {
+                // Reconnect still reapplies this same profile when unconfirmed.
+                ui.settings.auto_switch.then(|| ui.active())
+            } else {
+                ui.automatic_profile_at_path(process, path, title, client_focused)
+            };
+            let Some(profile) = profile else {
+                return Ok(None);
+            };
+            if profile.id == ui.active_id && saved.applied_id.as_ref() == Some(&ui.active_id) {
+                return Ok(None);
+            }
+            (ui.clone(), profile.id.clone())
         };
-        let profile = if self.profile_locked.load(Ordering::Relaxed) {
-            // A reconnect may need to restore this same profile. Manual profile
-            // selection remains available and becomes the new locked profile.
-            ui.settings.auto_switch.then(|| ui.active())
-        } else {
-            ui.automatic_profile_at_path(process, path, title, client_focused)
-        };
-        let Some(profile) = profile else {
-            return Ok(None);
-        };
-        if profile.id == ui.active_id && saved.applied_id.as_ref() == Some(&ui.active_id) {
-            return Ok(None);
-        }
         // Process ancestry collection may span a focus change. Recheck after
         // resolving the rule, immediately before forming a device transaction.
         if !is_current() {
             return Ok(None);
         }
-        ui.active_id = profile.id.clone();
+        ui.active_id = target;
         self.save_ui_locked(ui, true).map(Some)
     }
     pub fn apply_profile(&self, id: &str) -> Result<StateView, String> {
@@ -1702,6 +1706,60 @@ mod hardware_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Explicit synthetic benchmark: only the already-applied path is used,
+    /// so this never opens HID, persists settings or changes pointer speed.
+    #[test]
+    #[ignore = "explicit resource benchmark, no hardware"]
+    fn resource_benchmark_applied_profile() {
+        use std::time::Instant;
+        let core = Controller::new(std::env::temp_dir().join(format!(
+            "rapoo-resource-benchmark-{}.json",
+            std::process::id()
+        )))
+        .unwrap();
+        let mut ui = fixture();
+        ui.active_id = "a".into();
+        ui.settings.auto_switch = false;
+        for index in 0..23 {
+            let mut profile = ui.profiles[0].clone();
+            profile.id = format!("cover-{index}");
+            profile.image = format!("data:image/png;base64,{}", "A".repeat(179960));
+            profile.processes.clear();
+            ui.profiles.push(profile);
+        }
+        core.saved.lock().unwrap().ui = Some(ui);
+        core.saved.lock().unwrap().applied_id = Some("a".into());
+        core.snapshot.lock().unwrap().connection = Some(crate::connection::Connection::Radio);
+        let iterations = 1000;
+        let start = Instant::now();
+        for _ in 0..iterations {
+            assert!(core
+                .auto_switch_checked("", "", "", false, || true)
+                .unwrap()
+                .is_none());
+        }
+        let disabled = start.elapsed().as_secs_f64();
+        core.saved
+            .lock()
+            .unwrap()
+            .ui
+            .as_mut()
+            .unwrap()
+            .settings
+            .auto_switch = true;
+        let start = Instant::now();
+        for _ in 0..iterations {
+            assert!(core
+                .auto_switch_checked("code.exe", "", "", false, || true)
+                .unwrap()
+                .is_none());
+        }
+        let applied = start.elapsed().as_secs_f64();
+        println!(
+            "{}",
+            serde_json::json!({"iterations":iterations, "coverBytes":23*179982, "disabledSeconds":disabled, "appliedSeconds":applied, "hardwareAccess":false})
+        );
+    }
     #[test]
     fn low_battery_is_independent_from_switch_notifications_and_uses_only_valid_cached_readings() {
         let core = Controller::new(
