@@ -293,7 +293,10 @@ fn roles_from_directory(dir: &Path) -> Result<BTreeMap<String, (String, Vec<u8>)
             && candidates.contains_key("Hand")
             && candidates.contains_key("IBeam"))
     {
-        return Err("文件夹没有完整的 Windows 指针角色文件（至少需要含 Arrow、Hand、IBeam 的 15 个角色）".into());
+        return Err(
+            "文件夹没有完整的 Windows 指针角色文件（至少需要含 Arrow、Hand、IBeam 的 15 个角色）"
+                .into(),
+        );
     }
     let mut result = BTreeMap::new();
     for (role, (_, path)) in candidates {
@@ -406,7 +409,7 @@ fn import_folder(folder: &Path, source: &Path) -> Result<ImportedSkin, String> {
     let roles = roles_from_directory(source)?;
     let name = display_name(source);
     let mut combined = Vec::new();
-    for (_role, (file_name, data)) in &roles {
+    for (file_name, data) in roles.values() {
         combined.extend_from_slice(file_name.as_bytes());
         combined.extend_from_slice(data);
     }
@@ -1140,7 +1143,10 @@ mod tests {
     }
     #[test]
     fn imported_id_builds_safe_unique_slugs() {
-        assert_eq!(imported_id("My Skin!!", "abcd1234"), "local-my-skin-abcd1234");
+        assert_eq!(
+            imported_id("My Skin!!", "abcd1234"),
+            "local-my-skin-abcd1234"
+        );
         assert_eq!(imported_id("？？？", "abcd1234"), "local-skin-abcd1234");
         assert_eq!(imported_id("a--b", "h"), "local-a-b-h");
         assert_eq!(imported_id("", "h"), "local-skin-h");
@@ -1157,13 +1163,13 @@ mod tests {
             filename: "imported-local-demo-ab12cd34".into(),
             bytes: 42,
         };
-        save_imported(&dir, &[entry.clone()]).unwrap();
+        save_imported(&dir, std::slice::from_ref(&entry)).unwrap();
         let loaded = imported_skins(&dir).unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].id, entry.id);
         assert_eq!(loaded[0].bytes, 42);
         // 覆盖写：注册表仍可解析且不重复
-        save_imported(&dir, &[entry.clone()]).unwrap();
+        save_imported(&dir, std::slice::from_ref(&entry)).unwrap();
         assert_eq!(imported_skins(&dir).unwrap().len(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }

@@ -223,10 +223,13 @@ fn samtoki_key(stem: &str) -> Option<(&str, &str)> {
     let b = stem.as_bytes();
     let mut i = 4;
     while i + 2 < b.len() {
-        if b[i - 1] == b' ' && b[i].is_ascii_digit() && b[i + 1].is_ascii_digit() && b[i + 2] == b' '
+        if b[i - 1] == b' '
+            && b[i].is_ascii_digit()
+            && b[i + 1].is_ascii_digit()
+            && b[i + 2] == b' '
         {
             let nn = &stem[i..i + 2];
-            if nn.parse::<u8>().map_or(false, |n| (1..=15).contains(&n)) {
+            if nn.parse::<u8>().is_ok_and(|n| (1..=15).contains(&n)) {
                 let suffix = stem[i + 3..].trim();
                 if !suffix.is_empty() {
                     return Some((nn, suffix));
@@ -240,8 +243,7 @@ fn samtoki_key(stem: &str) -> Option<(&str, &str)> {
 /// 每个角色编号只留一个赢家：首选后缀 > 主题版（非 common）> 名称序；返回 赢家文件名 → 角色。
 fn samtoki_winners(stems: impl Iterator<Item = String>) -> BTreeMap<String, &'static str> {
     let table = samtoki_table();
-    let mut candidates: BTreeMap<&'static str, Vec<((u8, u8, String), &'static str)>> =
-        BTreeMap::new();
+    let mut candidates = BTreeMap::<_, Vec<_>>::new();
     for stem in stems {
         let Some((nn, suffix)) = samtoki_key(&stem) else {
             continue;
@@ -255,7 +257,7 @@ fn samtoki_winners(stems: impl Iterator<Item = String>) -> BTreeMap<String, &'st
                 u8::from(stem.contains(" common ")),
                 stem.clone(),
             ),
-            role,
+            *role,
         ));
     }
     let mut winners = BTreeMap::new();
@@ -433,7 +435,6 @@ mod tests {
         assert_eq!(roles["Arrow"].1, vec![0, 0, 2, 0, 1, 0]);
     }
     #[test]
-    #[test]
     fn samtoki_numbered_layout_picks_preferred_and_theme_variants() {
         let cur = vec![0, 0, 2, 0, 1, 0];
         let loser = vec![0, 0, 2, 0, 8, 0];
@@ -443,8 +444,14 @@ mod tests {
             ("STMC Standard 01 Pointer (Red).cur".into(), loser.clone()),
             ("STMC Common 01 Pointer.cur".into(), loser.clone()),
             ("STMC Standard 02 Help.cur".into(), cur.clone()),
-            ("STMC Standard 03 Pointer with Spinner.ani".into(), ani.clone()),
-            ("STMC Standard 03 Pointer with Hourglass.ani".into(), ani.clone()),
+            (
+                "STMC Standard 03 Pointer with Spinner.ani".into(),
+                ani.clone(),
+            ),
+            (
+                "STMC Standard 03 Pointer with Hourglass.ani".into(),
+                ani.clone(),
+            ),
             ("STMC Common 04 Spinner.ani".into(), ani.clone()),
             ("STMC Common 04 Hourglass.ani".into(), ani.clone()),
             ("STMC Common 05 Cross.cur".into(), cur.clone()),
@@ -475,7 +482,10 @@ mod tests {
         let files = vec![
             ("STMC 45-Degree 01 Pointer.cur".into(), cur.clone()),
             ("STMC 45-Degree 02 Help.cur".into(), cur.clone()),
-            ("STMC 45-Degree 03 Pointer with Spinner.cur".into(), cur.clone()),
+            (
+                "STMC 45-Degree 03 Pointer with Spinner.cur".into(),
+                cur.clone(),
+            ),
             ("STMC 45-Degree 14 Mirrored Pointer.cur".into(), cur.clone()),
             ("STMC Common 04 Spinner.cur".into(), cur.clone()),
             ("STMC Common 05 Cross.cur".into(), cur.clone()),
