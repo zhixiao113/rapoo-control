@@ -34,6 +34,8 @@ try {
     if (command === 'cursor_skin_status') { if (holdStatus) { holdStatus = false; await new Promise(resolve => { releaseStatus = resolve; }); } return downloaded; }
     if (command === 'open_cursor_skin_folder' || command === 'open_cursor_skin_link') return;
     if (command === 'enable_cursor_skin') { downloaded = [{ id: args.id, status: 'downloaded', enabled: true }]; return downloaded; }
+    if (command === 'disable_cursor_skin') { downloaded = downloaded.map(d => ({ ...d, enabled: false })); return downloaded; }
+    if (command === 'import_cursor_skin') return { cancelled: true, records: [] };
     if (command === 'delete_cursor_skin') { downloaded = []; return downloaded; }
     if (command === 'download_cursor_skin') {
       if (failNext) { failNext = false; throw new Error('网络暂不可用'); }
@@ -86,15 +88,22 @@ try {
   await first.getByRole('button', { name: '重新下载', exact: true }).click();
   pending({ id: 'bibata-ice', status: 'downloaded', received: 10277542, message: '' });
   await first.getByRole('button', { name: '启用', exact: true }).click();
-  await first.getByRole('button', { name: '已启用', exact: true }).waitFor();
+  await first.getByRole('button', { name: '取消启用', exact: true }).waitFor();
   assert.equal(calls.filter(c => c.command !== 'cursor_skin_preview').at(-1).command, 'enable_cursor_skin');
+  await first.getByRole('button', { name: '取消启用', exact: true }).click();
+  await first.getByRole('button', { name: '启用', exact: true }).waitFor();
+  assert.equal(calls.filter(c => c.command !== 'cursor_skin_preview').at(-1).command, 'disable_cursor_skin');
+  await first.getByRole('button', { name: '启用', exact: true }).click();
+  await first.getByRole('button', { name: '取消启用', exact: true }).waitFor();
   await page.getByRole('button', { name: '软件设置', exact: true }).click();
   assert.equal(await page.locator('.cursor-skins').count(), 0);
   await page.getByRole('button', { name: '指针皮肤', exact: true }).click();
   await page.getByRole('tab', { name: '仓库', exact: true }).click();
   assert.equal(await page.getByRole('tab', { name: '仓库', exact: true }).getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('.skin-card').count(), 1);
-  await page.getByRole('button', { name: '已启用', exact: true }).waitFor();
+  await page.getByRole('button', { name: '取消启用', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '导入压缩包', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: '导入文件夹', exact: true }).count(), 1);
   await page.getByRole('button', { name: '删除', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.skin-card'));
   await page.getByRole('button', { name: '指针皮肤', exact: true }).click();

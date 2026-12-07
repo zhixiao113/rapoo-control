@@ -11,7 +11,7 @@ let nativeReady = !nativeHost;
 let nativeBusy = false;
 const cursorSkins = createCursorSkins({ native: nativeHost, invoke: invokeNative, notify, repaint: render });
 const aboutPage = createAboutPage({ repaint: () => { if (view === 'about') render(); }, native: nativeHost, invoke: invokeNative, canInstall: () => nativeReady && !nativeBusy && !dialog.open });
-const APP_VERSION = '0.3.45';
+const APP_VERSION = '0.3.46';
 let nativeDefaults = [];
 let nativeSnapshot = null;
 let applicationCatalog = null;

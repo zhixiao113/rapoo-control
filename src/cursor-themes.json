@@ -383,5 +383,129 @@
       "二次元"
     ],
     "layout": "samtoki-btr"
+  },
+  {
+    "id": "stmc-standard",
+    "name": "STMC Standard",
+    "author": "Sam Toki Studio",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "release": "v10.01",
+    "filename": "STMC.1.Standard.zip",
+    "url": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors/releases/download/v10.01/STMC.1.Standard.zip",
+    "bytes": 2176981,
+    "sha256": "d64943a020e66c123fcdcb5bafd8492d8d58bfbfc5cd97de00a633cdad6c2d91",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%201%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "description": "Sam Toki 标准版，扁平黑白配红色点缀，忙碌圈为动画。作者标注仅供个人免费使用，角色权利仍归原权利人。",
+    "tone": "ice",
+    "tags": [
+      "极简"
+    ],
+    "layout": "samtoki-btr"
+  },
+  {
+    "id": "stmc-forty-five-degree",
+    "name": "STMC 45-Degree",
+    "author": "Sam Toki Studio",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "release": "v10.01",
+    "filename": "STMC.2.45-Degree.zip",
+    "url": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors/releases/download/v10.01/STMC.2.45-Degree.zip",
+    "bytes": 2124393,
+    "sha256": "c7dc3aa55c68390d0a74194423f66de879d262513a8e2873fb016b6f31ec7b2e",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%202%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "description": "Sam Toki 45 度倾斜版，箭头整体旋转 45 度，其余同标准版黑白红配色。作者标注仅供个人免费使用，角色权利仍归原权利人。",
+    "tone": "rose",
+    "tags": [
+      "极简"
+    ],
+    "layout": "samtoki-btr"
+  },
+  {
+    "id": "stmc-genshin",
+    "name": "STMC Genshin Impact",
+    "author": "Sam Toki Studio",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "release": "v10.01",
+    "filename": "STMC.3.Genshin.zip",
+    "url": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors/releases/download/v10.01/STMC.3.Genshin.zip",
+    "bytes": 2221122,
+    "sha256": "f7964fa184692bae12d3b41f0c2f502b6d3b21bc4bb04337869c1bae15634bcd",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%203%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "description": "《原神》联动通用主题，含角色风格忙碌动画。作者标注仅供个人免费使用，角色权利仍归原权利人。",
+    "tone": "amber",
+    "tags": [
+      "二次元",
+      "动态"
+    ],
+    "layout": "samtoki-btr"
+  },
+  {
+    "id": "stmc-genshin-nahida",
+    "name": "STMC Genshin Nahida",
+    "author": "Sam Toki Studio",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "release": "v10.01",
+    "filename": "STMC.4.Genshin.Nahida.zip",
+    "url": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors/releases/download/v10.01/STMC.4.Genshin.Nahida.zip",
+    "bytes": 2142591,
+    "sha256": "c8bb2a2818941ca0b1391f26f865db75227352d8ad75ee37cebcd06145a617c8",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%204%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "description": "《原神》纳西妲主题指针。作者标注仅供个人免费使用，角色权利仍归原权利人。",
+    "tone": "dawn",
+    "tags": [
+      "二次元",
+      "动态"
+    ],
+    "layout": "samtoki-btr"
+  },
+  {
+    "id": "stmc-genshin-furina",
+    "name": "STMC Genshin Furina",
+    "author": "Sam Toki Studio",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "release": "v10.01",
+    "filename": "STMC.6.Genshin.Furina.zip",
+    "url": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors/releases/download/v10.01/STMC.6.Genshin.Furina.zip",
+    "bytes": 2154027,
+    "sha256": "1de2753cd05af54a8072f0ff26bcce31e62deded1b267ee8970940fd707a8427",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%206%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "description": "《原神》芙宁娜主题指针。作者标注仅供个人免费使用，角色权利仍归原权利人。",
+    "tone": "ice",
+    "tags": [
+      "二次元",
+      "动态"
+    ],
+    "layout": "samtoki-btr"
+  },
+  {
+    "id": "stmc-silent-witch",
+    "name": "STMC Silent Witch",
+    "author": "Sam Toki Studio",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "release": "v10.01",
+    "filename": "STMC.7.Silent.Witch.zip",
+    "url": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors/releases/download/v10.01/STMC.7.Silent.Witch.zip",
+    "bytes": 2211424,
+    "sha256": "36aee90c76be3254802a1cc6a4f031056934b8ae86aef661b172d9e9fc75c4e4",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%207%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "description": "《沉默魔女的秘密》主题指针，含角色动画。作者标注仅供个人免费使用，角色权利仍归原权利人。",
+    "tone": "dark",
+    "tags": [
+      "二次元",
+      "动态"
+    ],
+    "layout": "samtoki-btr"
   }
 ]

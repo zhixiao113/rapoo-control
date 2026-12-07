@@ -1,6 +1,6 @@
 [package]
 name = "rapoo-control"
-version = "0.3.45"
+version = "0.3.46"
 description = "Rapoo MT760 independent client"
 edition = "2021"
 rust-version = "1.85"
@@ -38,6 +38,7 @@ windows = { version = "0.62.2", features = [
   "Win32_UI_Controls_Dialogs",
   "Win32_Networking_WinHttp",
   "Win32_UI_Shell",
+  "Win32_System_Com",
 ] }
 
 [profile.release]

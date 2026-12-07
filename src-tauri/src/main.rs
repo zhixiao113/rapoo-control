@@ -871,7 +871,9 @@ fn main() {
             cursor_skins::open_cursor_skin_folder,
             cursor_skins::open_cursor_skin_link,
             cursor_skins::enable_cursor_skin,
+            cursor_skins::disable_cursor_skin,
             cursor_skins::delete_cursor_skin,
+            cursor_skins::import_cursor_skin,
             cursor_skins::open_cursor_collection,
             window_action
         ])

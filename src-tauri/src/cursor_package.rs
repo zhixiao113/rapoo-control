@@ -153,23 +153,134 @@ fn unpack(b: &[u8], e: &Entry) -> Result<Vec<u8>, String> {
     }
     Ok(output)
 }
-fn cursor_signature(b: &[u8], ext: &str) -> bool {
+pub(crate) fn cursor_signature(b: &[u8], ext: &str) -> bool {
     if ext == "cur" {
         b.len() >= 6 && b[..4] == [0, 0, 2, 0] && u16::from_le_bytes([b[4], b[5]]) > 0
     } else {
         b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"ACON"
     }
 }
+/// 把导入的指针文件名（不含扩展名）映射到指针角色：先按 Windows 角色名精确匹配，再按 clickgen 与常见别名匹配。
+pub fn match_imported_role(stem: &str) -> Option<&'static str> {
+    if let Some((role, _)) = ROLES.iter().find(|(r, _)| r.eq_ignore_ascii_case(stem)) {
+        return Some(role);
+    }
+    let lowered = stem.to_lowercase();
+    let canonical = match lowered.as_str() {
+        "default" | "normal select" | "normal_select" => "pointer",
+        "beam" | "i-beam" => "text",
+        "not allowed" | "not_allowed" | "unavailiable" => "unavailable",
+        "ns" | "size ns" | "size_ns" | "vertical" => "vert",
+        "ew" | "size we" | "size_we" | "horizontal" => "horz",
+        "nwse" | "size nwse" | "size_nwse" | "diagonal_1" | "diagonal1" => "dgn1",
+        "nesw" | "size nesw" | "size_nesw" | "diagonal_2" | "diagonal2" => "dgn2",
+        "pen" => "handwriting",
+        "help select" | "help_select" => "help",
+        "work" | "working" | "app starting" | "busy_working" => "work",
+        "spinner" => "busy",
+        "precision select" => "cross",
+        "move" | "all" | "size all" | "sizeall" => "move",
+        "alternate" | "up arrow" | "uparrow" | "mirrored pointer" => "alternate",
+        "link" | "finger" => "link",
+        "people" | "user" => "person",
+        other => other,
+    };
+    ROLES
+        .iter()
+        .find(|(_, file)| *file == canonical)
+        .map(|(r, _)| *r)
+}
 /// Only known cursor role files are extracted to generated names in a new directory.
 #[cfg(test)]
 pub fn extract_roles(b: &[u8]) -> Result<BTreeMap<String, (String, Vec<u8>)>, String> {
     extract_roles_for(b, "clickgen")
+}
+/// SamToki 命名约定：编号 → 首选后缀与角色（后缀取自作者各包的通用命名）。
+fn samtoki_table() -> [(&'static str, &'static str, &'static str); 15] {
+    [
+        ("01", "pointer", "Arrow"),
+        ("02", "help", "Help"),
+        ("03", "pointer with spinner", "AppStarting"),
+        ("04", "spinner", "Wait"),
+        ("05", "cross", "Crosshair"),
+        ("06", "beam", "IBeam"),
+        ("07", "pen", "NWPen"),
+        ("08", "not allowed", "No"),
+        ("09", "ns", "SizeNS"),
+        ("10", "ew", "SizeWE"),
+        ("11", "nwse", "SizeNWSE"),
+        ("12", "nesw", "SizeNESW"),
+        ("13", "hand", "SizeAll"),
+        ("14", "mirrored pointer", "UpArrow"),
+        ("15", "finger", "Hand"),
+    ]
+}
+/// 解析 "stmc {主题} NN {后缀}"（括号变体一律排除）；主题名里的越界两位数（如 45-Degree）会被跳过。
+fn samtoki_key(stem: &str) -> Option<(&str, &str)> {
+    if !stem.starts_with("stmc ") || stem.contains('(') {
+        return None;
+    }
+    let b = stem.as_bytes();
+    let mut i = 4;
+    while i + 2 < b.len() {
+        if b[i - 1] == b' ' && b[i].is_ascii_digit() && b[i + 1].is_ascii_digit() && b[i + 2] == b' '
+        {
+            let nn = &stem[i..i + 2];
+            if nn.parse::<u8>().map_or(false, |n| (1..=15).contains(&n)) {
+                let suffix = stem[i + 3..].trim();
+                if !suffix.is_empty() {
+                    return Some((nn, suffix));
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+/// 每个角色编号只留一个赢家：首选后缀 > 主题版（非 common）> 名称序；返回 赢家文件名 → 角色。
+fn samtoki_winners(stems: impl Iterator<Item = String>) -> BTreeMap<String, &'static str> {
+    let table = samtoki_table();
+    let mut candidates: BTreeMap<&'static str, Vec<((u8, u8, String), &'static str)>> =
+        BTreeMap::new();
+    for stem in stems {
+        let Some((nn, suffix)) = samtoki_key(&stem) else {
+            continue;
+        };
+        let Some((_, preferred, role)) = table.iter().find(|(n, _, _)| *n == nn) else {
+            continue;
+        };
+        candidates.entry(*role).or_default().push((
+            (
+                u8::from(suffix != *preferred),
+                u8::from(stem.contains(" common ")),
+                stem.clone(),
+            ),
+            role,
+        ));
+    }
+    let mut winners = BTreeMap::new();
+    for (_, mut list) in candidates {
+        list.sort();
+        let ((_, _, stem), role) = list.into_iter().next().expect("候选非空");
+        winners.insert(stem, role);
+    }
+    winners
 }
 pub fn extract_roles_for(
     b: &[u8],
     layout: &str,
 ) -> Result<BTreeMap<String, (String, Vec<u8>)>, String> {
     let all = entries(b)?;
+    let samtoki = if layout == "samtoki-btr" {
+        samtoki_winners(all.iter().filter_map(|e| {
+            let base = e.name.to_lowercase();
+            let base = base.rsplit('/').next().unwrap_or("");
+            let (stem, ext) = base.rsplit_once('.')?;
+            ["cur", "ani"].contains(&ext).then(|| stem.to_owned())
+        }))
+    } else {
+        BTreeMap::new()
+    };
     let mut groups: BTreeMap<String, BTreeMap<String, &Entry>> = BTreeMap::new();
     for e in &all {
         let name = e.name.to_lowercase();
@@ -186,27 +297,7 @@ pub fn extract_roles_for(
                 .find(|(r, _)| r.eq_ignore_ascii_case(stem))
                 .map(|(r, _)| *r)
         } else if layout == "samtoki-btr" {
-            let stems = [
-                ("stmc btr ahoge 01 pointer", "Arrow"),
-                ("stmc btr ahoge 02 help", "Help"),
-                ("stmc btr ahoge 03 pointer with spinner", "AppStarting"),
-                ("stmc btr ahoge 04 spinner", "Wait"),
-                ("stmc common 05 cross", "Crosshair"),
-                ("stmc common 06 beam", "IBeam"),
-                ("stmc btr ahoge 07 pen", "NWPen"),
-                ("stmc btr ahoge 08 not allowed", "No"),
-                ("stmc btr ahoge 09 ns", "SizeNS"),
-                ("stmc btr ahoge 10 ew", "SizeWE"),
-                ("stmc btr ahoge 11 nwse", "SizeNWSE"),
-                ("stmc btr ahoge 12 nesw", "SizeNESW"),
-                ("stmc common 13 hand", "SizeAll"),
-                ("stmc btr ahoge 14 mirrored pointer", "UpArrow"),
-                ("stmc common 15 finger", "Hand"),
-            ];
-            stems
-                .iter()
-                .find(|(file, _)| *file == stem)
-                .map(|(_, role)| *role)
+            samtoki.get(stem).copied()
         } else {
             None
         };
@@ -340,6 +431,67 @@ mod tests {
         let roles = extract_roles_for(&zip(&files), "windows").unwrap();
         assert_eq!(roles.len(), 17);
         assert_eq!(roles["Arrow"].1, vec![0, 0, 2, 0, 1, 0]);
+    }
+    #[test]
+    #[test]
+    fn samtoki_numbered_layout_picks_preferred_and_theme_variants() {
+        let cur = vec![0, 0, 2, 0, 1, 0];
+        let loser = vec![0, 0, 2, 0, 8, 0];
+        let ani = b"RIFF0000ACON".to_vec();
+        let files = vec![
+            ("STMC Standard 01 Pointer.cur".into(), cur.clone()),
+            ("STMC Standard 01 Pointer (Red).cur".into(), loser.clone()),
+            ("STMC Common 01 Pointer.cur".into(), loser.clone()),
+            ("STMC Standard 02 Help.cur".into(), cur.clone()),
+            ("STMC Standard 03 Pointer with Spinner.ani".into(), ani.clone()),
+            ("STMC Standard 03 Pointer with Hourglass.ani".into(), ani.clone()),
+            ("STMC Common 04 Spinner.ani".into(), ani.clone()),
+            ("STMC Common 04 Hourglass.ani".into(), ani.clone()),
+            ("STMC Common 05 Cross.cur".into(), cur.clone()),
+            ("STMC Common 06 Beam.cur".into(), cur.clone()),
+            ("STMC Common 07 Pen.cur".into(), cur.clone()),
+            ("STMC Common 08 Not Allowed.cur".into(), cur.clone()),
+            ("STMC Common 09 NS.cur".into(), cur.clone()),
+            ("STMC Common 10 EW.cur".into(), cur.clone()),
+            ("STMC Common 11 NWSE.cur".into(), cur.clone()),
+            ("STMC Common 12 NESW.cur".into(), cur.clone()),
+            ("STMC Common 13 Hand.cur".into(), cur.clone()),
+            ("STMC Common 13 Move.cur".into(), loser.clone()),
+            ("STMC Standard 14 Mirrored Pointer.cur".into(), cur.clone()),
+            ("STMC Common 15 Finger.cur".into(), cur.clone()),
+        ];
+        let roles = extract_roles_for(&zip(&files), "samtoki-btr").unwrap();
+        assert_eq!(roles.len(), 15);
+        // 主题版优先于 common 版，括号变体被排除
+        assert_eq!(roles["Arrow"].1, cur);
+        // 首选后缀优先：spinner 胜过 hourglass，hand 胜过 move
+        assert_eq!(roles["AppStarting"].0, "AppStarting.ani");
+        assert_eq!(roles["Wait"].0, "Wait.ani");
+        assert_eq!(roles["SizeAll"].0, "SizeAll.cur");
+    }
+    #[test]
+    fn samtoki_theme_names_with_digits_still_map_roles() {
+        let cur = vec![0, 0, 2, 0, 1, 0];
+        let files = vec![
+            ("STMC 45-Degree 01 Pointer.cur".into(), cur.clone()),
+            ("STMC 45-Degree 02 Help.cur".into(), cur.clone()),
+            ("STMC 45-Degree 03 Pointer with Spinner.cur".into(), cur.clone()),
+            ("STMC 45-Degree 14 Mirrored Pointer.cur".into(), cur.clone()),
+            ("STMC Common 04 Spinner.cur".into(), cur.clone()),
+            ("STMC Common 05 Cross.cur".into(), cur.clone()),
+            ("STMC Common 06 Beam.cur".into(), cur.clone()),
+            ("STMC Common 07 Pen.cur".into(), cur.clone()),
+            ("STMC Common 08 Not Allowed.cur".into(), cur.clone()),
+            ("STMC Common 09 NS.cur".into(), cur.clone()),
+            ("STMC Common 10 EW.cur".into(), cur.clone()),
+            ("STMC Common 11 NWSE.cur".into(), cur.clone()),
+            ("STMC Common 12 NESW.cur".into(), cur.clone()),
+            ("STMC Common 13 Hand.cur".into(), cur.clone()),
+            ("STMC Common 15 Finger.cur".into(), cur.clone()),
+        ];
+        let roles = extract_roles_for(&zip(&files), "samtoki-btr").unwrap();
+        assert_eq!(roles.len(), 15);
+        assert!(roles.contains_key("Arrow"));
     }
     #[test]
     fn samtoki_anime_layout_maps_named_roles_and_ignores_other_variants() {

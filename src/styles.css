@@ -233,13 +233,17 @@ html[data-busy] .status-bar { background: #edf4ff; }
 .skin-actions .skin-delete { color: #a77a84; border-color: #e7dfe5; }
 .skin-style-filter { display: flex; gap: 9px; align-items: center; font-size: 13px; color: #7b91ae; }
 .skin-style-filter select { min-width: 110px; background: white; border: 1px solid #dfe8f4; padding: 10px; border-radius: 7px; color: #456b9c; }
+.skins-toolbar-side { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.skin-import { font-size: 12px; padding: 9px 13px; white-space: nowrap; }
+.skin-preview.local { background: #edf2fa; }
+.skin-preview-local { font-size: 12px; color: #8fa2be; text-align: center; padding: 0 12px; }
 .skin-collections { margin-top: 28px; border-top: 1px solid #e1e9f4; padding-top: 22px; }
 .skin-collections h2 { font-size: 15px; color: #45678f; margin-bottom: 12px; }
 .skin-collections > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .skin-collections button { padding: 15px; text-align: left; background: #f3f7fe; border: 1px solid #e3ebf7; border-radius: 8px; }
 .skin-collections strong { display: block; font-size: 13px; color: #547eb5; }.skin-collections span { display: block; font-size: 11px; color: #8a9cb4; line-height: 1.8; margin-top: 7px; }
 .settings-skin-library { margin-top: 32px; border-top: 1px solid #e1e9f4; padding-top: 28px; }
-@media(max-width:620px){.skin-collections > div{grid-template-columns:1fr}.skin-style-filter{gap:5px}.skin-style-filter select{min-width:80px}.skins-toolbar{gap:8px}}
+@media(max-width:620px){.skin-collections > div{grid-template-columns:1fr}.skin-style-filter{gap:5px}.skin-style-filter select{min-width:80px}.skins-toolbar{gap:8px}.skins-toolbar-side{gap:6px}.skin-import{padding:8px 9px;font-size:11px}}
 .skins-empty { min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 15px; font-size: 14px; color: #8fa2be; }
 @media (max-width:1100px) { .skins-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width:620px) { .skins-grid { grid-template-columns: minmax(0,1fr); gap: 15px; }.skins-toolbar > span { display: none; }.skins-count { font-size: 10px; }.skin-preview { height: 180px; } }
