@@ -1086,7 +1086,8 @@ impl Controller {
                 .target
                 .keys
                 .iter()
-                .map(|key| actions::decode(*key))
+                .zip(&ui.active().keys)
+                .map(|(key, requested)| actions::decode_for_profile(*key, requested))
                 .collect();
         }
         let mut next = previous.clone();

@@ -1,5 +1,6 @@
 import { createAboutPage, aboutIcon } from './about.js';
 import { createCursorSkins } from './cursor-skins.js';
+import { capturedShortcut, shortcutAction } from './key-capture.js';
 import { applicationKey, applicationOwner, applicationSelected, updateApplicationBinding } from './application-bindings.js';
 import { ACTIONS, BUTTONS, DEFAULT_KEYS, NORMAL_MOUSE_KEYS, DEFAULT_PROFILE_ID, canEditKey, normalizeDefaultProfile, DPI_LEVELS, POLLING_RATES, SINGLE_KEYS, MODIFIER_KEYS, COMMON_PROCESSES, STORAGE_KEY, createState, createProfile, validateState, switchProfile, setProfilePreference, profileForProcess, actionLabel, normalizeProcess, normalizeWebsite, clearDefaultBindings, DEFAULT_BINDING_MESSAGE, connectionPresentation } from './store.js';
 const app = document.querySelector('#app');
@@ -11,7 +12,7 @@ let nativeReady = !nativeHost;
 let nativeBusy = false;
 const cursorSkins = createCursorSkins({ native: nativeHost, invoke: invokeNative, notify, repaint: render });
 const aboutPage = createAboutPage({ repaint: () => { if (view === 'about') render(); }, native: nativeHost, invoke: invokeNative, canInstall: () => nativeReady && !nativeBusy && !dialog.open });
-const APP_VERSION = '0.3.46';
+const APP_VERSION = '0.3.47';
 let nativeDefaults = [];
 let nativeSnapshot = null;
 let applicationCatalog = null;
@@ -249,14 +250,15 @@ function showKeyEditor(index) {
   const parts = action.startsWith('combo:') ? action.slice(6).split('+') : [];
   const singleKey = parts.length ? parts.pop() : SINGLE_KEYS.includes(action) ? action : '';
   if (MODIFIER_KEYS.includes(action) || action === 'win') parts.push(action === 'win' ? 'Win' : action);
-  keyDraft = { profileId: state.activeId, index, action, mode: SINGLE_KEYS.includes(action) || parts.length ? 'combo' : 'basic', modifiers: parts, singleKey, legacyCombo: action.startsWith('combo:'), capturing: false, disabled: persistedAction === 'disabled' };
+  keyDraft = { profileId: state.activeId, index, action, mode: SINGLE_KEYS.includes(action) || parts.length ? 'combo' : 'basic', modifiers: parts, singleKey, custom: Boolean(singleKey), capturing: false, disabled: persistedAction === 'disabled' };
   profileDraft = null; renderKeyEditor(); openDialog(`${BUTTONS[index]}设置`);
 }
 function renderKeyEditor() {
   const draft = keyDraft;
   const current = actionLabel(state.profiles.find(profile => profile.id === draft.profileId)?.keys[draft.index] ?? draft.action);
-  const modifierRows = ['Ctrl', 'Shift', 'Alt', 'Win'].map(modifier => `<label class="modifier-row"><input type="radio" name="modifier" value="${modifier}" ${!draft.legacyCombo && draft.modifiers.length === 1 && draft.modifiers[0] === modifier ? 'checked' : ''}><i class="radio-dot" aria-hidden="true"></i><span>${modifier}</span></label>`).join('');
-  const combo = `<div class="combo-options" role="radiogroup" aria-label="按键类型">${modifierRows}<div class="single-key-row"><label class="single-key-choice" title="单键"><input type="radio" name="modifier" value="" aria-label="单键" ${!draft.legacyCombo && draft.modifiers.length === 0 ? 'checked' : ''}><i class="radio-dot" aria-hidden="true"></i></label><button type="button" class="capture-key ${draft.capturing ? 'recording' : ''}" data-action="capture-key" aria-label="自定义按键" aria-pressed="${draft.capturing}">${draft.capturing ? '' : !draft.legacyCombo && draft.singleKey ? esc(actionLabel(draft.singleKey)) : '自定义按键'}</button></div></div>`;
+  const modifierRows = MODIFIER_KEYS.map(modifier => `<label class="modifier-row"><input type="radio" name="modifier" value="${modifier}" ${!draft.custom && draft.modifiers.length === 1 && draft.modifiers[0] === modifier ? 'checked' : ''}><i class="radio-dot" aria-hidden="true"></i><span>${modifier}</span></label>`).join('');
+  const customAction = draft.custom ? shortcutAction(draft.modifiers, draft.singleKey) : null;
+  const combo = `<div class="combo-options" role="radiogroup" aria-label="按键类型">${modifierRows}<div class="single-key-row"><label class="single-key-choice" title="单键或组合键"><input type="radio" name="modifier" value="" aria-label="单键或组合键" ${draft.custom ? 'checked' : ''}><i class="radio-dot" aria-hidden="true"></i></label><button type="button" class="capture-key ${draft.capturing ? 'recording' : ''}" data-action="capture-key" aria-label="自定义按键" aria-pressed="${draft.capturing}" title="点击后按下单键，或按住 Ctrl、Alt、Shift、Win 再按一个键">${draft.capturing ? '按下单键或组合键…' : customAction ? esc(actionLabel(customAction)) : '自定义按键'}</button></div></div>`;
   const basic = `<div class="basic-options" role="radiogroup" aria-label="基本功能">${Object.entries(ACTIONS).filter(([key, action]) => action.group === '基本功能' && key !== 'disabled').map(([key, action]) => `<label class="basic-option"><input type="radio" name="basic-action" value="${key}" ${draft.action === key ? 'checked' : ''}><i class="radio-dot" aria-hidden="true"></i><span>${action.label}</span></label>`).join('')}</div>`;
   dialog.className = 'key-dialog';
   dialog.innerHTML = `<form id="key-form"><header class="key-dialog-header"><h2>${BUTTONS[draft.index]}设置</h2><p>当前功能：${esc(current)}</p><button class="icon-btn" type="button" data-dismiss aria-label="关闭按键设置">${icon('close')}</button></header><div class="key-dialog-body"><div class="key-tabs" role="tablist" aria-label="按键功能类型"><button type="button" role="tab" aria-selected="${draft.mode === 'combo'}" data-key-tab="combo" class="${draft.mode === 'combo' ? 'active' : ''}">组合键</button><button type="button" role="tab" aria-selected="${draft.mode === 'basic'}" data-key-tab="basic" class="${draft.mode === 'basic' ? 'active' : ''}">基本功能</button></div><div class="key-options">${draft.mode === 'combo' ? combo : basic}</div></div><footer class="key-dialog-footer"><label class="disable-key"><input type="checkbox" id="disable-key" ${draft.disabled ? 'checked' : ''}><i class="radio-dot" aria-hidden="true"></i><span>禁用按键</span></label><div class="key-dialog-actions"><button class="button secondary" type="button" data-action="reset-key">恢复默认</button><button class="button primary" type="submit">确定</button></div></footer></form>`;
@@ -509,13 +511,13 @@ dialog.addEventListener('click', event => {
   if (button.dataset.keyTab && keyDraft) { keyDraft.mode = button.dataset.keyTab; keyDraft.capturing = false; renderKeyEditor(); dialog.querySelector(`[data-key-tab="${keyDraft.mode}"]`)?.focus(); return; }
   if (button.dataset.removeProcess && profileDraft) { Object.assign(profileDraft, updateApplicationBinding(profileDraft, {executable:button.dataset.removeProcess,path:button.dataset.removePath || ''}, false)); renderProfileEditor(); return; }
   switch (button.dataset.action) {
-    case 'capture-key': keyDraft.capturing = true; keyDraft.legacyCombo = false; keyDraft.modifiers = []; keyDraft.singleKey = ''; keyDraft.disabled = false; renderKeyEditor(); dialog.querySelector('.capture-key').focus(); break;
+    case 'capture-key': keyDraft.capturing = true; keyDraft.custom = true; keyDraft.modifiers = []; keyDraft.singleKey = ''; keyDraft.disabled = false; renderKeyEditor(); dialog.querySelector('.capture-key').focus(); break;
     case 'reset-key': {
       const index = keyDraft.index; const action = (keyDraft.profileId === DEFAULT_PROFILE_ID ? NORMAL_MOUSE_KEYS : nativeDefaults.length === 11 ? nativeDefaults : DEFAULT_KEYS)[index];
       const parts = action.startsWith('combo:') ? action.slice(6).split('+') : [];
       const singleKey = parts.length ? parts.pop() : SINGLE_KEYS.includes(action) ? action : '';
       if (MODIFIER_KEYS.includes(action) || action === 'win') parts.push(action === 'win' ? 'Win' : action);
-      keyDraft = { profileId: keyDraft.profileId, index, action, mode: SINGLE_KEYS.includes(action) || parts.length ? 'combo' : 'basic', modifiers: parts, singleKey, legacyCombo: action.startsWith('combo:'), capturing: false, disabled: action === 'disabled' }; renderKeyEditor(); break;
+      keyDraft = { profileId: keyDraft.profileId, index, action, mode: SINGLE_KEYS.includes(action) || parts.length ? 'combo' : 'basic', modifiers: parts, singleKey, custom: Boolean(singleKey), capturing: false, disabled: action === 'disabled' }; renderKeyEditor(); break;
     }
     case 'add-process': if (profileDraft.id === DEFAULT_PROFILE_ID) { notify(DEFAULT_BINDING_MESSAGE); break; } profileDraft.pickerOpen = true; renderProfileEditor('process-search'); void loadApplications(); break;
     case 'refresh-apps': applicationCatalog = null; void loadApplications(); break;
@@ -551,8 +553,8 @@ dialog.addEventListener('change', event => {
   if (event.target.name === 'basic-action' && keyDraft) { keyDraft.action = event.target.value; keyDraft.disabled = false; dialog.querySelector('#disable-key').checked = false; }
   if (event.target.name === 'modifier' && keyDraft) {
     keyDraft.modifiers = event.target.value ? [event.target.value] : []; keyDraft.capturing = false; keyDraft.disabled = false;
-    if (event.target.value || keyDraft.legacyCombo) keyDraft.singleKey = '';
-    keyDraft.legacyCombo = false;
+    keyDraft.singleKey = '';
+    keyDraft.custom = !event.target.value;
     renderKeyEditor();
     dialog.querySelector(`[name="modifier"][value="${event.target.value}"]`)?.focus();
   }
@@ -574,19 +576,18 @@ dialog.addEventListener('keydown', event => {
   if (event.key === 'Enter' && event.target.id === 'process-search') { event.preventDefault(); return; }
   if (!keyDraft?.capturing) return;
   event.preventDefault(); event.stopPropagation();
-  const key = event.code.replace(/^Key/, '').replace(/^Digit/, '');
-  if (SINGLE_KEYS.includes(key)) { keyDraft.singleKey = key; keyDraft.capturing = false; renderKeyEditor(); dialog.querySelector('.capture-key').focus(); }
+  const captured = capturedShortcut(event);
+  if (captured) { Object.assign(keyDraft, captured, { custom: true, capturing: false }); renderKeyEditor(); dialog.querySelector('.capture-key').focus(); }
 });
 dialog.addEventListener('submit', async event => {
   event.preventDefault();
   if (event.target.id === 'key-form' && keyDraft) {
-    if (!keyDraft.disabled && keyDraft.mode === 'combo' && keyDraft.legacyCombo) { notify('请选择一个修饰键或重新录入单键。'); return; }
-    if (!keyDraft.disabled && keyDraft.mode === 'combo' && keyDraft.modifiers.length > 1) { notify('请选择一个修饰键或单键。'); return; }
-    if (!keyDraft.disabled && keyDraft.mode === 'combo' && !keyDraft.modifiers.length && (keyDraft.capturing || !SINGLE_KEYS.includes(keyDraft.singleKey))) { notify('请先录入一个按键。'); return; }
+    if (!keyDraft.disabled && keyDraft.mode === 'combo' && keyDraft.custom && (keyDraft.capturing || !shortcutAction(keyDraft.modifiers, keyDraft.singleKey))) { notify('请先录入单键或组合键。'); return; }
+    if (!keyDraft.disabled && keyDraft.mode === 'combo' && !keyDraft.custom && keyDraft.modifiers.length !== 1) { notify('请选择修饰键或录入自定义按键。'); return; }
     const editingProfileId = keyDraft.profileId;
     const editingActive = editingProfileId === state.activeId;
     let action = keyDraft.disabled ? 'disabled' : keyDraft.action;
-    if (!keyDraft.disabled && keyDraft.mode === 'combo') action = keyDraft.modifiers.length ? keyDraft.modifiers[0] : keyDraft.singleKey;
+    if (!keyDraft.disabled && keyDraft.mode === 'combo') action = keyDraft.custom ? shortcutAction(keyDraft.modifiers, keyDraft.singleKey) : keyDraft.modifiers[0];
     const profiles = state.profiles.map(profile => profile.id === keyDraft.profileId ? { ...profile, keys: profile.keys.map((key, index) => index === keyDraft.index ? action : key) } : profile);
     if (await save({ ...state, profiles }, nativeHost ? editingActive ? '' : '按键配置已保存，切换到该配置时应用。' : '按键设置已保存至本地预览。')) {
       if (nativeHost && editingActive) notify(nativeAppliedId === editingProfileId && state.activeId === editingProfileId ? '按键已应用并回读确认。' : '按键配置已保存；当前设备尚未完整应用该文档。');

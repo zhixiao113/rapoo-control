@@ -118,6 +118,15 @@ pub fn encode(action: &str) -> Result<KeyState, String> {
     Err("这个动作的设备编码尚未核验，未写入鼠标。".into())
 }
 
+pub fn decode_for_profile(key: KeyState, requested: &str) -> String {
+    // Some shortcuts share a wire value with named built-in actions. Keep an
+    // explicitly recorded combination only when it encodes to this exact key.
+    if requested.starts_with("combo:") && encode(requested).ok() == Some(key) {
+        return requested.to_owned();
+    }
+    decode(key)
+}
+
 pub fn decode(key: KeyState) -> String {
     if let Some((name, _, _)) = BASIC_ACTIONS
         .iter()
@@ -202,9 +211,27 @@ mod tests {
         }
     }
     #[test]
+    fn recorded_combinations_keep_their_spelling_when_a_builtin_has_the_same_wire_value() {
+        for (shortcut, builtin) in [
+            ("combo:Win+R", "run"),
+            ("combo:Alt+F4", "closeWindow"),
+            ("combo:Win+L", "lockPC"),
+        ] {
+            let key = encode(shortcut).unwrap();
+            assert_eq!(decode(key), builtin);
+            assert_eq!(decode_for_profile(key, shortcut), shortcut);
+            assert_eq!(decode_for_profile(key, builtin), builtin);
+            assert_eq!(decode_for_profile(key, "combo:Ctrl+C"), builtin);
+        }
+    }
+    #[test]
     fn combinations_follow_vendor_modifier_then_usage_byte_order() {
         for (action, value) in [
             ("combo:Ctrl+Q", 0x1401),
+            ("combo:Ctrl+C", 0x0601),
+            ("combo:Alt+A", 0x0404),
+            ("combo:Ctrl+Shift+S", 0x1603),
+            ("combo:Ctrl+Alt+F8", 0x4105),
             ("combo:Shift+F8", 0x4102),
             ("combo:Alt+Tab", 0x2b04),
             ("combo:Win+R", 0x1508),
