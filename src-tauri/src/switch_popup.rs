@@ -789,6 +789,7 @@ mod tests {
     fn native_popup_is_click_through_does_not_activate_and_closes() {
         let queue = Rc::new(RefCell::new(Some(Notice {
             kind: Kind::Switch,
+            profile_id: Some("game".into()),
             text: "已切换至：游戏配置".into(),
             name: "游戏配置".into(),
             detail: None,
@@ -797,11 +798,14 @@ mod tests {
         let source = queue.clone();
         let enabled = Rc::new(std::cell::Cell::new(true));
         let flag = enabled.clone();
+        let active = Rc::new(RefCell::new("game".to_owned()));
+        let active_profile = active.clone();
         start(move || {
             Some((
                 Policy {
                     switches: flag.get(),
                     battery: flag.get(),
+                    active_id: Some(active_profile.borrow().clone()),
                 },
                 source.borrow_mut().take(),
             ))
@@ -851,6 +855,7 @@ mod tests {
             );
             *queue.borrow_mut() = Some(Notice {
                 kind: Kind::Switch,
+                profile_id: Some("game".into()),
                 text: "切换失败：回读不一致".into(),
                 name: "游戏配置".into(),
                 detail: Some("回读不一致".into()),
@@ -870,8 +875,9 @@ mod tests {
             save_capture("low-battery-native.png");
             *queue.borrow_mut() = Some(Notice {
                 kind: Kind::Switch,
-                text: "已切换至：默认配置".into(),
-                name: "默认配置".into(),
+                profile_id: Some("game".into()),
+                text: "已切换至：游戏配置".into(),
+                name: "游戏配置".into(),
                 detail: None,
                 failed: false,
             });
@@ -906,6 +912,38 @@ mod tests {
                 name: "最新配置".into(),
                 ..old
             });
+            tick();
+            assert!(POPUP.with(|p| p.borrow().as_ref().unwrap().deferred.is_none()));
+            POPUP.with(|p| {
+                p.borrow_mut().as_mut().unwrap().phase =
+                    Phase::Out(Instant::now() - Duration::from_secs(1))
+            });
+            tick();
+            tick();
+            assert!(!IsWindowVisible(window).as_bool());
+            // A silent default return must hide a visible success and drop
+            // a deferred success even while the battery card is still shown.
+            let success = Notice {
+                kind: Kind::Switch,
+                profile_id: Some("game".into()),
+                text: "已切换至：游戏配置".into(),
+                name: "游戏配置".into(),
+                detail: None,
+                failed: false,
+            };
+            *queue.borrow_mut() = Some(success.clone());
+            tick();
+            settle();
+            *active.borrow_mut() = "daily".into();
+            tick();
+            assert!(!IsWindowVisible(window).as_bool());
+            *active.borrow_mut() = "game".into();
+            *queue.borrow_mut() = Some(Notice::battery(15));
+            tick();
+            *queue.borrow_mut() = Some(success);
+            tick();
+            assert!(POPUP.with(|p| p.borrow().as_ref().unwrap().deferred.is_some()));
+            *active.borrow_mut() = "daily".into();
             tick();
             assert!(POPUP.with(|p| p.borrow().as_ref().unwrap().deferred.is_none()));
             POPUP.with(|p| {

@@ -12,7 +12,7 @@ let nativeReady = !nativeHost;
 let nativeBusy = false;
 const cursorSkins = createCursorSkins({ native: nativeHost, invoke: invokeNative, notify, repaint: render });
 const aboutPage = createAboutPage({ repaint: () => { if (view === 'about') render(); }, native: nativeHost, invoke: invokeNative, canInstall: () => nativeReady && !nativeBusy && !dialog.open });
-const APP_VERSION = '0.3.47';
+const APP_VERSION = '0.3.48';
 let nativeDefaults = [];
 let nativeSnapshot = null;
 let applicationCatalog = null;
@@ -114,7 +114,9 @@ async function save(next, message = '') {
       adoptNativeView(view, false); next = state;
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* Native disk state remains authoritative. */ }
     } else localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    state = next; render(); if (message) notify(message); return true;
+    state = next;
+    if (!nativeHost && !state.settings.switchNotification) previewNoticeTimes.clear();
+    render(); if (message) notify(message); return true;
   } catch (error) {
     if (nativeHost) { try { adoptNativeView(await invokeNative('load_state'), false); render(); } catch { /* Keep the last confirmed UI state. */ } }
     notify(`未保存：${error?.message || String(error)}`); return false;
@@ -122,7 +124,7 @@ async function save(next, message = '') {
   finally { if (nativeHost) setBusy(false); }
 }
 async function chooseProfile(id) {
-  if (!nativeHost) { await save(switchProfile(state, id), state.settings.switchNotification && state.activeId !== id ? `已切换至：${state.profiles.find(profile => profile.id === id)?.name || ''}` : ''); return; }
+  if (!nativeHost) { await choosePreviewProfile(id); return; }
   if (!nativeReady || nativeBusy) { notify('设备操作处理中，请稍候。'); return; }
   setBusy(true);
   try { adoptNativeView(await invokeNative('apply_profile', { id })); }
@@ -131,6 +133,23 @@ async function chooseProfile(id) {
     notify(`未应用：${error}`);
   }
   finally { setBusy(false); }
+}
+const previewNoticeTimes = new Map();
+async function choosePreviewProfile(id) {
+  const changed = state.activeId !== id;
+  if (!await save(switchProfile(state, id))) return;
+  if (!state.settings.switchNotification) previewNoticeTimes.clear();
+  if (!changed) return;
+  if (toast.textContent.startsWith('已切换至：')) {
+    clearTimeout(toastTimer); toast.classList.remove('show');
+    if (typeof toast.hidePopover === 'function' && toast.matches(':popover-open')) toast.hidePopover();
+  }
+  if (!state.settings.switchNotification || id === 'daily') return;
+  const now = performance.now();
+  for (const [profileId, at] of previewNoticeTimes) if (now - at >= 10000) previewNoticeTimes.delete(profileId);
+  if (previewNoticeTimes.has(id)) return;
+  previewNoticeTimes.set(id, now);
+  notify(`已切换至：${active().name}`);
 }
 function focusSelector(element) {
   if (!element || !app.contains(element)) return null;
@@ -209,7 +228,7 @@ function settingRow(key, title, subtitle) {
 }
 function settingsView() {
   const processList = [...new Set(state.profiles.flatMap(profile => profile.processes))];
-  return `${pageHeader('软件设置')}<section class="surface settings-card"><h2>启动与后台</h2>${settingRow('releaseWindow', '关闭窗口时释放界面', nativeHost ? '设置窗口关闭后由托盘继续运行。' : '关闭设置窗口后保留原生后台的设计偏好。')}${settingRow('preserveClientProfile', '客户端获得焦点时保留当前配置', '开启后回到本软件不切换配置，便于查看和修改；关闭后回默认配置。需开启自动切换。')}${settingRow('taskbarBattery', '底部导航栏电量显示', '在 Windows 任务栏显示鼠标图标和电量百分比，关闭后隐藏。')}${settingRow('startAtLogin', '开机启动', '')}${settingRow('switchNotification', '配置切换时显示提示', '切换成功后在屏幕右下角显示约 2 秒，失败时显示原因；不抢焦点，关闭设置窗口后仍可提示。')}${settingRow('launcherUsesDefault', '启动器使用默认配置', '开启后启动器在前台时使用默认配置，进入游戏后切换对应配置；关闭时保持原有行为。需开启自动切换。')}${settingRow('autoSwitch', '按前台应用自动切换配置', '在配置编辑中添加应用或网页标题关键词。')}</section>${nativeHost ? '<section class="surface native-settings"><p>按键、DPI、报告率和 Windows 指针速度随前台应用或匹配的网页标题一起切换。</p><button class="button secondary" data-action="quit">退出应用</button></section>' : `<section class="surface process-preview"><h2>进程切换预览<span class="preview-badge">交互演示</span></h2><label for="foreground-process">前台进程</label><select class="text-input" id="foreground-process"><option value="">选择进程</option>${processList.map(process => `<option value="${esc(process)}" ${foregroundProcess === process ? 'selected' : ''}>${esc(process)}</option>`).join('')}</select></section>`}`;
+  return `${pageHeader('软件设置')}<section class="surface settings-card"><h2>启动与后台</h2>${settingRow('releaseWindow', '关闭窗口时释放界面', nativeHost ? '设置窗口关闭后由托盘继续运行。' : '关闭设置窗口后保留原生后台的设计偏好。')}${settingRow('preserveClientProfile', '客户端获得焦点时保留当前配置', '开启后回到本软件不切换配置，便于查看和修改；关闭后回默认配置。需开启自动切换。')}${settingRow('taskbarBattery', '底部导航栏电量显示', '在 Windows 任务栏显示鼠标图标和电量百分比，关闭后隐藏。')}${settingRow('startAtLogin', '开机启动', '')}${settingRow('switchNotification', '配置切换时显示提示', '自定义配置切换成功后提示约 2 秒，同一配置 10 秒内不重复提示；恢复默认时静默，失败仍显示原因。')}${settingRow('launcherUsesDefault', '启动器使用默认配置', '开启后启动器在前台时使用默认配置，进入游戏后切换对应配置；关闭时保持原有行为。需开启自动切换。')}${settingRow('autoSwitch', '按前台应用自动切换配置', '在配置编辑中添加应用或网页标题关键词；离开绑定应用 1.5 秒后恢复默认，期间返回则取消。')}</section>${nativeHost ? '<section class="surface native-settings"><p>按键、DPI、报告率和 Windows 指针速度随前台应用或匹配的网页标题一起切换。</p><button class="button secondary" data-action="quit">退出应用</button></section>' : `<section class="surface process-preview"><h2>进程切换预览<span class="preview-badge">交互演示</span></h2><label for="foreground-process">前台进程</label><select class="text-input" id="foreground-process"><option value="">选择进程</option>${processList.map(process => `<option value="${esc(process)}" ${foregroundProcess === process ? 'selected' : ''}>${esc(process)}</option>`).join('')}</select></section>`}`;
 }
 function bindingOverview() {
   const status = bindingStatus;
@@ -490,7 +509,7 @@ app.addEventListener('change', async event => {
   if (event.target.id === 'pointer-range') await setPreference('pointerSpeed', Number(event.target.value));
   if (event.target.id === 'foreground-process') {
     foregroundProcess = event.target.value; const profile = profileForProcess(state, foregroundProcess);
-    if (profile) save(switchProfile(state, profile.id), state.settings.switchNotification && profile.id !== state.activeId ? `已切换至：${profile.name}` : '');
+    if (profile) void choosePreviewProfile(profile.id);
     else notify(state.settings.autoSwitch ? '此进程未关联配置。' : '自动切换已关闭。');
   }
 });

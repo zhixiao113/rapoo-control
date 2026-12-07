@@ -1015,11 +1015,13 @@ impl Controller {
             .as_ref()
             .is_some_and(|old| old.settings.switch_notification);
         let name = ui.active().name.clone();
+        let id = ui.active_id.clone();
         let result = self.commit_ui_locked(&mut ui, force);
         // commit includes device readback and atomic persistence. Preference
         // edits, same-profile reapplications and initial loads are silent.
         if switching && enabled {
             self.notices.lock().unwrap().record(
+                &id,
                 &name,
                 result.as_ref().err().map(String::as_str),
                 std::time::Instant::now(),
@@ -1050,6 +1052,7 @@ impl Controller {
         let policy = crate::switch_notice::Policy {
             switches,
             battery: battery && percent.is_some(),
+            active_id: saved.ui.as_ref().map(|ui| ui.active_id.clone()),
         };
         Some((policy, notice.or_else(|| notices.take(switches))))
     }

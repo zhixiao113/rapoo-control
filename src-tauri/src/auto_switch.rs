@@ -95,22 +95,22 @@ impl<T: Send + 'static> BackgroundTask<T> {
     }
 }
 
-// A taskbar/desktop transition can precede the client focus event. Delay only
-// the unmatched fallback when preserving the viewed profile is enabled.
+// Brief visits to unbound windows must not reset the mouse configuration.
+// A bound application or preserved client focus cancels the fallback deadline.
 #[derive(Default)]
 pub struct DefaultFallback {
     since: Option<Instant>,
 }
 impl DefaultFallback {
-    pub fn ready(&mut self, target: Option<&str>, preserve_client: bool, now: Instant) -> bool {
+    pub fn ready(&mut self, target: Option<&str>, now: Instant) -> bool {
         match target {
             None => {
                 self.since = None;
                 false
             }
-            Some("daily") if preserve_client => {
+            Some("daily") => {
                 let since = *self.since.get_or_insert(now);
-                now.duration_since(since) >= Duration::from_millis(600)
+                now.duration_since(since) >= Duration::from_millis(1500)
             }
             Some(_) => {
                 self.since = None;
@@ -208,29 +208,28 @@ mod tests {
         assert!(!work.busy());
     }
     #[test]
-    fn taskbar_transition_is_cancelled_on_client_focus_but_unbound_apps_still_revert() {
+    fn unbound_fallback_waits_1500ms_and_preserved_client_focus_cancels_it() {
         let start = Instant::now();
         let mut gate = DefaultFallback::default();
-        assert!(!gate.ready(Some("daily"), true, start));
-        assert!(!gate.ready(None, true, start + Duration::from_millis(250)));
-        assert!(!gate.ready(Some("daily"), true, start + Duration::from_millis(500)));
-        assert!(gate.ready(Some("daily"), true, start + Duration::from_millis(1100)));
-        assert!(gate.ready(Some("focus"), true, start + Duration::from_millis(1200)));
-        assert!(!gate.ready(Some("daily"), true, start + Duration::from_millis(1300)));
-        assert!(gate.ready(Some("daily"), false, start + Duration::from_millis(1400)));
+        assert!(!gate.ready(Some("daily"), start));
+        assert!(!gate.ready(Some("daily"), start + Duration::from_millis(1499)));
+        assert!(gate.ready(Some("daily"), start + Duration::from_millis(1500)));
+        assert!(!gate.ready(None, start + Duration::from_millis(1600)));
+        assert!(!gate.ready(Some("daily"), start + Duration::from_millis(1700)));
+        assert!(!gate.ready(Some("daily"), start + Duration::from_millis(3199)));
+        assert!(gate.ready(Some("daily"), start + Duration::from_millis(3200)));
     }
     #[test]
     fn returning_to_an_unchanged_bound_game_cancels_the_old_fallback_deadline() {
         let start = Instant::now();
         let mut gate = DefaultFallback::default();
-        assert!(gate.ready(Some("game"), true, start));
-        assert!(!gate.ready(Some("daily"), true, start + Duration::from_millis(250)));
-        // No device write is needed when returning to that same game, but its
-        // sample must still clear the pending unbound timer.
-        assert!(gate.ready(Some("game"), true, start + Duration::from_millis(500)));
-        assert!(!gate.ready(Some("daily"), true, start + Duration::from_millis(1000)));
-        assert!(!gate.ready(None, true, start + Duration::from_millis(1250)));
-        assert!(!gate.ready(Some("daily"), true, start + Duration::from_millis(1500)));
-        assert!(gate.ready(Some("daily"), true, start + Duration::from_millis(2100)));
+        assert!(gate.ready(Some("game"), start));
+        assert!(!gate.ready(Some("daily"), start + Duration::from_millis(250)));
+        // Even an unchanged game sample must cancel the pending deadline.
+        assert!(gate.ready(Some("game"), start + Duration::from_millis(1500)));
+        assert!(!gate.ready(Some("daily"), start + Duration::from_millis(1750)));
+        assert!(!gate.ready(Some("daily"), start + Duration::from_millis(3249)));
+        assert!(gate.ready(Some("daily"), start + Duration::from_millis(3250)));
+        assert!(gate.ready(Some("other-bound-app"), start + Duration::from_millis(3300)));
     }
 }

@@ -498,8 +498,7 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
             } else {
                 core.auto_switch_target(&process, &process_path, &title, client_focused)
             };
-            let target_ready =
-                fallback.ready(target.as_deref(), preserve_client_profile, Instant::now());
+            let target_ready = fallback.ready(target.as_deref(), Instant::now());
             if target != previous_target {
                 previous = None;
                 previous_target = target.clone();
