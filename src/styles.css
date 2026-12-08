@@ -30,6 +30,13 @@
   .settings-card { max-width: 720px; }.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 25px; padding: 25px 0; border-bottom: 1px solid var(--line); }.setting-row:last-child { border-bottom: 0; padding-bottom: 10px; }.setting-row h3 { font-size: 12px; color: #486282; font-weight: 500; }.setting-row p { font-size: 10px; color: #92a1b7; margin-top: 7px; }.process-preview { max-width: 720px; margin-top: 22px; }.process-preview h2 { justify-content: space-between; }.process-preview > label { display: block; font-size: 11px; color: #8b9bb2; margin: 24px 0 9px; }.process-preview select { max-width: 300px; }.collapsed-view { display: grid; place-content: center; justify-items: center; gap: 25px; min-height: 580px; color: #98accb; }.collapsed-view > .icon { width: 45px; height: 45px; }.collapsed-view h1 { font-size: 21px; font-weight: 500; }
 }
 .hotkey-card { margin-top: 22px; }
+.installation-card { margin-top: 22px; }
+.installation-mode { color: #3979d4; font-size: 13px; margin-top: 24px; }
+.installation-card > p { color: #8394ad; font-size: 11px; line-height: 1.8; margin-top: 10px; }
+.installation-card dl { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 10px 16px; margin-top: 20px; font-size: 11px; line-height: 1.7; }
+.installation-card dt { color: #8394ad; }
+.installation-card dd { margin: 0; color: #486282; overflow-wrap: anywhere; }
+.installation-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
 .hotkey-setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-top: 25px; }
 .hotkey-setting h3 { font-size: 13px; color: #486282; font-weight: 500; }
 .hotkey-setting p, .hotkey-feedback { color: #8394ad; font-size: 11px; line-height: 1.7; margin-top: 8px; }

@@ -1,6 +1,6 @@
 # Rapoo Control
 
-雷柏 MT760 第三方 Windows 客户端，Rust / Tauri 2 原生后台与蓝白设置界面。当前开发版本 0.3.50，正式版本 0.3.41。
+雷柏 MT760 第三方 Windows 客户端，Rust / Tauri 2 原生后台与蓝白设置界面。当前开发版本 0.3.51，正式版本 0.3.41。
 
 本仓库保存客户端源代码。可运行 EXE 通过 GitHub Releases 单独发布。不包含构建缓存、抓包资料、反编译分析文档、设备原始数据或原本地仓库历史。
 
@@ -60,7 +60,26 @@ npm run build:icons
 npm run build:native
 ```
 
-输出入口为 RapooControl.exe。已安装带更新功能的版本可在“关于”中下载安装更新，由客户端完成退出与重启。
+发布提供 `RapooControl-Setup.exe` 安装版和 `RapooControl.exe` 免安装版。安装版固定安装到当前用户的 `%LOCALAPPDATA%\Programs\Rapoo Control`，创建桌面和开始菜单快捷方式，并将已有开机启动入口迁到同一 EXE；通常无需管理员权限。缺少 WebView2 时安装器调用 Microsoft 官方签名引导程序，运行库下载需要联网；免安装版缺少运行库时提供原生下载引导。
+
+“软件设置→安装与启动”显示当前路径、固定入口与 WebView2 版本。免安装运行可获取当版安装包；安装后可修复快捷方式和开机启动路径。v0.3.51 起的免安装副本在检测到同版本或更新的有效安装版时转到该入口，`--portable` 可跳过转发；更早的旧 EXE 无此能力，建议先在线升级正在使用的入口，再下载安装版。
+
+在线更新仍替换当前运行的 EXE。安装版的更新、桌面、开始菜单和开机启动由此保持同一固定路径。配置、全局快捷键、指针皮肤仍保存在原应用数据目录，不随安装迁移，卸载默认保留。安装器请求支持该功能的客户端正常退出，忙时可重试，不强杀；旧版客户端需先在线升级或手动从托盘退出。不会自动删除其他目录的旧 EXE。
+
+构建安装包（NSIS 和 Microsoft WebView2 引导程序只下载到忽略的构建目录）：
+
+```powershell
+node scripts/build-native.mjs --stage
+node scripts/installer-tools.mjs
+node scripts/build-installer.mjs
+```
+
+隔离安装／卸载回归使用专用注册表键、产物目录及 Fixture 产品标记，启动前核对 Fixture 类型和 SHA256：
+
+```powershell
+node scripts/build-installer.mjs --test
+powershell -NoProfile -File scripts/installer-smoke.ps1
+```
 
 本仓库不跟踪 EXE、构建缓存、日志和本机用户配置。
 

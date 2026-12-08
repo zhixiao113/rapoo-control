@@ -94,6 +94,21 @@ impl Drop for Busy<'_> {
     }
 }
 impl Updater {
+    pub(crate) fn prepare_setup_exit(
+        &self,
+        core: &crate::Controller,
+        skins: &crate::cursor_skins::Downloads,
+    ) -> Result<(), String> {
+        let _busy = self.gate()?;
+        let _skins = skins
+            .operation
+            .try_lock()
+            .map_err(|_| "指针皮肤操作尚未完成")?;
+        let _io = core.io.try_lock().map_err(|_| "鼠标设置尚未保存完成")?;
+        core.updating.store(true, Ordering::SeqCst);
+        skins.updating.store(true, Ordering::SeqCst);
+        Ok(())
+    }
     fn gate(&self) -> Result<Busy<'_>, String> {
         self.busy
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -694,6 +709,33 @@ pub fn open_project_link(destination: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn setup_exit_waits_for_existing_operations_and_only_then_freezes_mutations() {
+        let core = crate::Controller::new(std::env::temp_dir().join(format!(
+            "rapoo-setup-gate-unused-{}.json",
+            std::process::id()
+        )))
+        .unwrap();
+        let skins = crate::cursor_skins::Downloads::default();
+        let updater = Updater::default();
+        {
+            let _io = core.io.lock().unwrap();
+            assert!(updater.prepare_setup_exit(&core, &skins).is_err());
+        }
+        {
+            let _skins = skins.operation.lock().unwrap();
+            assert!(updater.prepare_setup_exit(&core, &skins).is_err());
+        }
+        {
+            let _updater = updater.gate().unwrap();
+            assert!(updater.prepare_setup_exit(&core, &skins).is_err());
+        }
+        assert!(!core.updating.load(Ordering::SeqCst));
+        assert!(!skins.updating.load(Ordering::SeqCst));
+        updater.prepare_setup_exit(&core, &skins).unwrap();
+        assert!(core.updating.load(Ordering::SeqCst));
+        assert!(skins.updating.load(Ordering::SeqCst));
+    }
     fn release(tag: &str, prerelease: bool) -> Release {
         Release {
             tag_name: tag.into(),
@@ -743,7 +785,20 @@ mod tests {
     #[test]
     fn assets_require_exact_repository_url_size_and_github_digest() {
         let mut r = release("v0.4.0", false);
+        r.assets.push(Asset {
+            name: "RapooControl-Setup.exe".into(),
+            size: 2_000_000,
+            state: "uploaded".into(),
+            browser_download_url: format!(
+                "{REPOSITORY}/releases/download/v0.4.0/RapooControl-Setup.exe"
+            ),
+            digest: Some(format!("sha256:{}", "b".repeat(64))),
+        });
         assert!(candidate(&r, version(&r.tag_name).unwrap()).is_ok());
+        assert!(candidate(&r, version(&r.tag_name).unwrap())
+            .unwrap()
+            .url
+            .ends_with("/RapooControl.exe"));
         r.assets[0].digest = None;
         assert!(candidate(&r, version(&r.tag_name).unwrap()).is_err());
         r.assets[0].digest = Some(format!("sha256:{}", "a".repeat(64)));

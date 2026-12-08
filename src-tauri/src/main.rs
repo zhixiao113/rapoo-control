@@ -16,6 +16,7 @@ mod hid;
 mod hotkeys;
 #[cfg(debug_assertions)]
 mod hotkeys_smoke;
+mod installation;
 mod low_battery;
 mod platform;
 mod process_tree;
@@ -61,6 +62,40 @@ async fn read_snapshot(core: tauri::State<'_, Arc<Controller>>) -> Result<Snapsh
 async fn load_state(core: tauri::State<'_, Arc<Controller>>) -> Result<StateView, String> {
     let core = core.inner().clone();
     task(move || core.view()).await
+}
+#[tauri::command]
+async fn installation_status() -> Result<installation::Status, String> {
+    task(installation::status).await?
+}
+#[tauri::command]
+async fn installation_action(
+    app: tauri::AppHandle,
+    action: String,
+) -> Result<installation::Status, String> {
+    let core = app.state::<Arc<Controller>>().inner().clone();
+    task(move || {
+        match action.as_str() {
+            "installer" => installation::open_installer()?,
+            "folder" => installation::open_directory()?,
+            "repair" => {
+                let _io = core.io.lock().map_err(|_| "设备状态锁不可用")?;
+                if core.updating.load(Ordering::SeqCst) {
+                    return Err("正在安装更新，请稍候".into());
+                }
+                let enabled = core
+                    .saved
+                    .lock()
+                    .map_err(|_| "配置状态锁不可用")?
+                    .ui
+                    .as_ref()
+                    .is_some_and(|ui| ui.settings.start_at_login);
+                return installation::repair(enabled);
+            }
+            _ => return Err("安装操作无效".into()),
+        }
+        installation::status()
+    })
+    .await?
 }
 #[tauri::command]
 async fn initialize_state(
@@ -502,6 +537,20 @@ fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platfo
                 }
             }
             if !work.busy() {
+                if instance.take_exit_request() {
+                    let updater = app.state::<Arc<updater::Updater>>();
+                    let skins = app.state::<Arc<cursor_skins::Downloads>>();
+                    match updater.prepare_setup_exit(&core, &skins) {
+                        Ok(()) => {
+                            app.exit(0);
+                            return;
+                        }
+                        Err(error) => {
+                            log(&format!("安装等待：{error}"));
+                            let _ = app.emit("native-error", error);
+                        }
+                    }
+                }
                 if let Some(epoch) = recovery.ready(Instant::now()) {
                     let device_core = core.clone();
                     work.start(move || Completion::Recovery {
@@ -690,6 +739,9 @@ fn main() {
     if update_install::dispatch() {
         return;
     }
+    if installation::dispatch() {
+        return;
+    }
     #[cfg(debug_assertions)]
     if std::env::args().any(|arg| arg == "--lock-hotkey-smoke") {
         hotkeys_smoke::run();
@@ -843,6 +895,13 @@ fn main() {
     let restore_default = arguments
         .iter()
         .any(|arg| arg == "--restore-default-profile");
+    if !restore_default {
+        match installation::forward_to_installed() {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => log(&format!("统一启动入口未完成：{error}")),
+        }
+    }
     let instance = match platform::single_instance() {
         Ok(Some(instance)) => Arc::new(instance),
         Ok(None) => {
@@ -876,12 +935,31 @@ fn main() {
         return;
     }
     log(concat!("boot v", env!("CARGO_PKG_VERSION")));
+    if !installation::ensure_runtime() {
+        return;
+    }
     let background_start = arguments.iter().any(|arg| arg == "--background");
     let result = tauri::Builder::default()
         .setup(move |app| {
             let path = app.path().app_data_dir()?.join("settings.json");
             let core = Arc::new(Controller::new(path).map_err(std::io::Error::other)?);
             app.manage(core.clone());
+            if installation::status().is_ok_and(|status| status.installed) {
+                let result = (|| -> Result<(), String> {
+                    let enabled = core
+                        .saved
+                        .lock()
+                        .map_err(|_| "配置状态锁不可用")?
+                        .ui
+                        .as_ref()
+                        .is_some_and(|ui| ui.settings.start_at_login);
+                    platform::autostart(enabled)?;
+                    installation::refresh_metadata()
+                })();
+                if let Err(error) = result {
+                    log(&format!("启动入口修复未完成：{error}"));
+                }
+            }
             app.manage(Arc::new(cursor_skins::Downloads::default()));
             app.manage(Arc::new(cursor_previews::PreviewCache::default()));
             app.manage(Arc::new(updater::Updater::default()));
@@ -927,6 +1005,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            installation_status,
+            installation_action,
             lock_hotkey_status,
             set_lock_hotkey,
             lock_hotkey_capture,

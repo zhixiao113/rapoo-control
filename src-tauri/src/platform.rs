@@ -56,10 +56,14 @@ fn wide(value: &str) -> Vec<u16> {
 pub struct AppInstance {
     _mutex: Handle,
     event: Handle,
+    exit: Handle,
 }
 impl AppInstance {
     pub fn take_open_request(&self) -> bool {
         unsafe { WaitForSingleObject(self.event.0, 0) == WAIT_OBJECT_0 }
+    }
+    pub fn take_exit_request(&self) -> bool {
+        unsafe { WaitForSingleObject(self.exit.0, 0) == WAIT_OBJECT_0 }
     }
 }
 pub fn single_instance() -> Result<Option<AppInstance>, String> {
@@ -79,9 +83,15 @@ pub fn single_instance() -> Result<Option<AppInstance>, String> {
             CreateEventW(None, false, false, PCWSTR(event_name.as_ptr()))
                 .map_err(|e| e.to_string())?,
         );
+        let exit_name = wide(r"Local\RapooControl.MT760.InstallExit");
+        let exit = Handle(
+            CreateEventW(None, false, false, PCWSTR(exit_name.as_ptr()))
+                .map_err(|e| e.to_string())?,
+        );
         Ok(Some(AppInstance {
             _mutex: mutex,
             event,
+            exit,
         }))
     }
 }
@@ -360,7 +370,7 @@ pub fn autostart(enabled: bool) -> Result<(), String> {
         );
         status.ok().map_err(|e| e.to_string())?;
         let result = if enabled {
-            let exe = std::env::current_exe().map_err(|e| e.to_string());
+            let exe = crate::installation::startup_executable();
             match exe {
                 Ok(exe) => {
                     let command = wide(&format!("\"{}\" --background", exe.display()));

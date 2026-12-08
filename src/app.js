@@ -1,4 +1,5 @@
 import { createAboutPage, aboutIcon } from './about.js';
+import { createInstallation } from './installation.js';
 import { createGlobalHotkey } from './global-hotkey.js';
 import { createCursorSkins } from './cursor-skins.js';
 import { capturedShortcut, shortcutAction } from './key-capture.js';
@@ -14,7 +15,8 @@ let nativeBusy = false;
 const cursorSkins = createCursorSkins({ native: nativeHost, invoke: invokeNative, notify, repaint: render });
 const aboutPage = createAboutPage({ repaint: () => { if (view === 'about') render(); }, native: nativeHost, invoke: invokeNative, canInstall: () => nativeReady && !nativeBusy && !dialog.open });
 const globalHotkey = createGlobalHotkey({ native: nativeHost, invoke: invokeNative, repaint: () => { if (view === 'settings') render(); }, notify, ready: () => nativeReady && !nativeBusy });
-const APP_VERSION = '0.3.50';
+const installationPage = createInstallation({ native: nativeHost, invoke: invokeNative, repaint: () => { if (view === 'settings') render(); }, notify, ready: () => nativeReady && !nativeBusy });
+const APP_VERSION = '0.3.51';
 let nativeDefaults = [];
 let nativeSnapshot = null;
 let applicationCatalog = null;
@@ -162,7 +164,7 @@ function focusSelector(element) {
   return null;
 }
 function openDialog(label = '设置') { returnFocus = focusSelector(document.activeElement); dialog.setAttribute('aria-label', label); dialog.showModal(); mountToast(); }
-function navigate(nextView) { cursorSkins.leave(); view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); if (view === 'about') void aboutPage.enter(); if (view === 'settings') void globalHotkey.enter(); if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); } }
+function navigate(nextView) { cursorSkins.leave(); view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); if (view === 'about') void aboutPage.enter(); if (view === 'settings') { void globalHotkey.enter(); void installationPage.enter(); } if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); } }
 function sidebar() {
   const connection = connectionPresentation(nativeSnapshot, nativeHost);
   return `<aside class="sidebar${state.settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${sidebarAnim ? ` sidebar-anim-${sidebarAnim}` : ''}"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['skins', 'pointer', '\u6307\u9488\u76ae\u80a4'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><button class="nav-item sidebar-about ${view === 'about' ? 'active' : ''}" data-view="about" ${view === 'about' ? 'aria-current="page"' : ''}>${aboutIcon('info')}<span>关于</span></button><button class="nav-item sidebar-toggle" data-setting="sidebarCollapsed" aria-label="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}" title="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}">${icon('panelCollapse')}<span>${state.settings.sidebarCollapsed ? '展开' : '收起'}</span></button><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>${APP_VERSION}</span></div></div></aside>`;
@@ -230,7 +232,7 @@ function settingRow(key, title, subtitle) {
 }
 function settingsView() {
   const processList = [...new Set(state.profiles.flatMap(profile => profile.processes))];
-  return `${pageHeader('软件设置')}<section class="surface settings-card"><h2>启动与后台</h2>${settingRow('releaseWindow', '关闭窗口时释放界面', nativeHost ? '设置窗口关闭后由托盘继续运行。' : '关闭设置窗口后保留原生后台的设计偏好。')}${settingRow('preserveClientProfile', '客户端获得焦点时保留当前配置', '开启后回到本软件不切换配置，便于查看和修改；关闭后回默认配置。需开启自动切换。')}${settingRow('taskbarBattery', '底部导航栏电量显示', '在 Windows 任务栏显示鼠标图标和电量百分比，关闭后隐藏。')}${settingRow('startAtLogin', '开机启动', '')}${settingRow('switchNotification', '配置切换时显示提示', '自定义配置切换成功后提示约 2 秒，同一配置 10 秒内不重复提示；恢复默认时静默，失败仍显示原因。')}${settingRow('launcherUsesDefault', '启动器使用默认配置', '开启后启动器在前台时使用默认配置，进入游戏后切换对应配置；关闭时保持原有行为。需开启自动切换。')}${settingRow('autoSwitch', '按前台应用自动切换配置', '在配置编辑中添加应用或网页标题关键词；离开绑定应用 1.5 秒后恢复默认，期间返回则取消。')}</section>${globalHotkey.render(profileLocked)}${nativeHost ? '<section class="surface native-settings"><p>按键、DPI、报告率和 Windows 指针速度随前台应用或匹配的网页标题一起切换。</p><button class="button secondary" data-action="quit">退出应用</button></section>' : `<section class="surface process-preview"><h2>进程切换预览<span class="preview-badge">交互演示</span></h2><label for="foreground-process">前台进程</label><select class="text-input" id="foreground-process"><option value="">选择进程</option>${processList.map(process => `<option value="${esc(process)}" ${foregroundProcess === process ? 'selected' : ''}>${esc(process)}</option>`).join('')}</select></section>`}`;
+  return `${pageHeader('软件设置')}<section class="surface settings-card"><h2>启动与后台</h2>${settingRow('releaseWindow', '关闭窗口时释放界面', nativeHost ? '设置窗口关闭后由托盘继续运行。' : '关闭设置窗口后保留原生后台的设计偏好。')}${settingRow('preserveClientProfile', '客户端获得焦点时保留当前配置', '开启后回到本软件不切换配置，便于查看和修改；关闭后回默认配置。需开启自动切换。')}${settingRow('taskbarBattery', '底部导航栏电量显示', '在 Windows 任务栏显示鼠标图标和电量百分比，关闭后隐藏。')}${settingRow('startAtLogin', '开机启动', '')}${settingRow('switchNotification', '配置切换时显示提示', '自定义配置切换成功后提示约 2 秒，同一配置 10 秒内不重复提示；恢复默认时静默，失败仍显示原因。')}${settingRow('launcherUsesDefault', '启动器使用默认配置', '开启后启动器在前台时使用默认配置，进入游戏后切换对应配置；关闭时保持原有行为。需开启自动切换。')}${settingRow('autoSwitch', '按前台应用自动切换配置', '在配置编辑中添加应用或网页标题关键词；离开绑定应用 1.5 秒后恢复默认，期间返回则取消。')}</section>${installationPage.render()}${globalHotkey.render(profileLocked)}${nativeHost ? '<section class="surface native-settings"><p>按键、DPI、报告率和 Windows 指针速度随前台应用或匹配的网页标题一起切换。</p><button class="button secondary" data-action="quit">退出应用</button></section>' : `<section class="surface process-preview"><h2>进程切换预览<span class="preview-badge">交互演示</span></h2><label for="foreground-process">前台进程</label><select class="text-input" id="foreground-process"><option value="">选择进程</option>${processList.map(process => `<option value="${esc(process)}" ${foregroundProcess === process ? 'selected' : ''}>${esc(process)}</option>`).join('')}</select></section>`}`;
 }
 function bindingOverview() {
   const status = bindingStatus;
@@ -462,6 +464,8 @@ function deleteProfile(id) {
 }
 app.addEventListener('toggle', aboutPage.toggle, true);
 app.addEventListener('click', async event => {
+  const installationButton = event.target.closest('[data-installation-action]');
+  if (installationButton) { await installationPage.action(installationButton.dataset.installationAction); return; }
   const hotkeyButton = event.target.closest('[data-hotkey-action]');
   if (hotkeyButton) { await globalHotkey.action(hotkeyButton.dataset.hotkeyAction); return; }
   const projectLink = event.target.closest('.about-page a');
@@ -713,7 +717,7 @@ async function startNative() {
     }
     adoptNativeView(await invokeNative('load_state'));
     nativeReady = true; render();
-    if (view === 'settings') void globalHotkey.enter();
+    if (view === 'settings') { void globalHotkey.enter(); void installationPage.enter(); }
     if (!snapshot.connected) notify(snapshot.message);
   } catch (error) {
     nativeMessage = `初始化失败：${error}`; nativeReady = true; render(); notify(nativeMessage);
