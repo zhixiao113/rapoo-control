@@ -49,7 +49,7 @@ fn known(id: &windows::core::GUID) -> Result<PathBuf, String> {
         result
     }
 }
-pub fn fixed_directory() -> Result<PathBuf, String> {
+pub fn default_directory() -> Result<PathBuf, String> {
     Ok(known(&FOLDERID_LocalAppData)?
         .join("Programs")
         .join("Rapoo Control"))
@@ -146,13 +146,19 @@ pub fn installed_executable() -> Option<PathBuf> {
     if read_registry(INSTALL_KEY, "InstalledBySetup").as_deref() != Some("1") {
         return None;
     }
-    let expected = fixed_directory().ok()?.join("RapooControl.exe");
-    let registered =
-        PathBuf::from(read_registry(INSTALL_KEY, "InstallDir")?).join("RapooControl.exe");
-    if !same_path(&expected, &registered) || executable_version(&expected).is_none() {
+    registered_executable(Path::new(&read_registry(INSTALL_KEY, "InstallDir")?))
+}
+fn registered_executable(directory: &Path) -> Option<PathBuf> {
+    // Use the directory chosen in Setup, not a second hard-coded location.
+    // Require an absolute, existing directory and a readable PE version.
+    if !directory.is_absolute() || directory.parent().is_none() || !directory.is_dir() {
         return None;
     }
-    Some(expected)
+    let target = directory.join("RapooControl.exe");
+    if !target.is_file() || executable_version(&target).is_none() {
+        return None;
+    }
+    Some(target)
 }
 pub fn startup_executable() -> Result<PathBuf, String> {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -251,10 +257,12 @@ pub fn status() -> Result<Status, String> {
         installed: target.as_ref().is_some_and(|p| same_path(p, &current)),
         has_installed: target.is_some(),
         current_path: current.display().to_string(),
-        install_path: fixed_directory()?
-            .join("RapooControl.exe")
-            .display()
-            .to_string(),
+        install_path: match target {
+            Some(path) => path,
+            None => default_directory()?.join("RapooControl.exe"),
+        }
+        .display()
+        .to_string(),
         webview_version: tauri::webview_version().ok(),
     })
 }
@@ -382,6 +390,26 @@ pub fn dispatch() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn installation_identity_uses_selected_directory_and_rejects_missing_or_relative_paths() {
+        let root =
+            std::env::temp_dir().join(format!("rapoo-custom-install-{}", std::process::id()));
+        let selected = root.join("自选目录 with spaces");
+        std::fs::create_dir_all(&selected).unwrap();
+        let target = selected.join("RapooControl.exe");
+        // A real PE fixture is copied, never executed, and no registry is changed.
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../artifacts/release/RapooControl.exe");
+        if fixture.is_file() {
+            std::fs::copy(fixture, &target).unwrap();
+            assert_eq!(registered_executable(&selected), Some(target.clone()));
+        }
+        assert!(registered_executable(Path::new("relative")).is_none());
+        assert!(registered_executable(&root.join("missing")).is_none());
+        std::fs::write(&target, b"not a PE").unwrap();
+        assert!(registered_executable(&selected).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn redirect_requires_another_existing_path_and_never_downgrades() {
         let root = std::env::temp_dir().join(format!("rapoo-install-paths-{}", std::process::id()));

@@ -30,7 +30,9 @@ try {
   await card.getByRole('status').filter({ hasText: '浏览器' }).waitFor();
   assert.equal(calls.filter(c => c.command === 'installation_action' && c.args.action === 'installer').length, 1);
   installed = true; await page.reload();
-  await card.getByText('已安装 · 固定入口', { exact: true }).waitFor();
+  await card.getByText('已安装 · 统一入口', { exact: true }).waitFor();
+  await card.getByRole('button', { name: '更改安装位置' }).click();
+  await card.getByRole('status').filter({ hasText: '可选择安装位置' }).waitFor();
   await card.getByRole('button', { name: '修复启动入口' }).click();
   await card.getByRole('status').filter({ hasText: '已修复' }).waitFor();
   await card.getByRole('button', { name: '打开程序目录' }).click();

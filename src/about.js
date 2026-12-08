@@ -14,7 +14,7 @@ const symbols = {
 export const aboutIcon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[name] || symbols.info}</svg>`;
 const externalLink = (url, label, symbol = 'external', className = '') => `<a class="${className}" href="${url}" target="_blank" rel="noopener noreferrer">${aboutIcon(symbol)}<span>${label}</span></a>`;
 const questions = [
-  ['如何避免打开旧版本？', '推荐通过软件设置中的“安装与启动”获取安装版，安装后使用桌面或开始菜单入口。安装版的开机启动与在线更新指向同一固定目录；其他目录的旧 EXE 不会自动删除。v0.3.51 起的副本可转到同版本或更新的安装版，更早副本请先在线升级。'],
+  ['如何避免打开旧版本？', '推荐通过软件设置中的“安装与启动”获取安装版，安装后使用桌面或开始菜单入口。安装版的开机启动与在线更新指向安装向导选择的同一目录；其他目录的旧 EXE 不会自动删除。v0.3.51 起的副本可转到同版本或更新的安装版，自选安装目录需使用 v0.3.52 或更新版本，更早副本请先在线升级。'],
   ['关闭设置窗口后，鼠标配置还会生效吗？', '会。按键设置会写入鼠标，退出客户端后仍然生效。关闭设置窗口时，原生托盘后台可继续运行，负责应用自动切换和电量刷新；从托盘退出后，自动切换会停止。'],
   ['支持哪些设备和连接方式？', '目前适配雷柏 MT760。按键、DPI 和报告率设置需要使用 2.4G 接收器；蓝牙提供连接识别与电量读取，读取不到时显示 --%。其他型号和连接方式的配置写入尚未适配。'],
   ['任务栏电量显示 --% 怎么办？', '这表示暂未读到有效电量。请确认鼠标已唤醒且连接正常，并退出可能占用接收器的原厂驱动。后台会继续尝试刷新；持续无法读取时，可通过邮箱 2893653041@qq.com 反馈连接方式和软件版本。'],
