@@ -21,7 +21,7 @@ fn cursor_skin_status() -> Vec<crate::cursor_skins::Download> {
     Vec::new()
 }
 
-fn gui<T: Send + 'static>(
+pub(crate) fn gui<T: Send + 'static>(
     app: &tauri::AppHandle,
     work: impl FnOnce(&tauri::AppHandle) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {

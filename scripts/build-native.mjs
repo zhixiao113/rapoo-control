@@ -32,5 +32,6 @@ Object.assign(manifest,{switchNoticeBackend:await hash('src-tauri/src/switch_not
 Object.assign(manifest,{lowBatteryBackend:await hash('src-tauri/src/low_battery.rs')});
 Object.assign(manifest,{batteryStatusBackend:await hash('src-tauri/src/battery_status.rs')});
 Object.assign(manifest,{keyCaptureFrontend:await hash('src/key-capture.js')});
+Object.assign(manifest,{globalHotkeyFrontend:await hash('src/global-hotkey.js'),globalHotkeyBackend:await hash('src-tauri/src/hotkeys.rs')});
 await writeFile(path.join(root,standalone||staged?`artifacts/native-build-${version}.json`:'artifacts/native-build.json'),JSON.stringify(manifest,null,2));
 console.log(`Built ${destination}\nSHA256 ${manifest.exe}`);

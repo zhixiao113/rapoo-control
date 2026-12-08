@@ -13,6 +13,9 @@ mod cursor_scheme;
 mod cursor_skins;
 mod cursor_thumbnail;
 mod hid;
+mod hotkeys;
+#[cfg(debug_assertions)]
+mod hotkeys_smoke;
 mod low_battery;
 mod platform;
 mod process_tree;
@@ -191,6 +194,7 @@ fn open_lifecycle_window(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 fn close_window(app: &tauri::AppHandle, core: &Controller) -> Result<(), String> {
+    hotkeys::capture(false);
     if let Some(window) = app.get_webview_window("main") {
         let release = core
             .saved
@@ -237,6 +241,85 @@ fn window_action(
         _ => Err("窗口操作无效".into()),
     }
 }
+struct LockControl {
+    menu: tauri::menu::CheckMenuItem<tauri::Wry>,
+    pending: Arc<std::sync::atomic::AtomicBool>,
+}
+fn toggle_profile_lock(app: &tauri::AppHandle) {
+    let control = app.state::<LockControl>();
+    if control.pending.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let menu = control.menu.clone();
+    let pending = control.pending.clone();
+    let _ = menu.set_enabled(false);
+    let app = app.clone();
+    let core = app.state::<Arc<Controller>>().inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let result = task(move || core.toggle_profile_lock())
+            .await
+            .and_then(|r| r);
+        match result {
+            Ok(view) => {
+                let _ = menu.set_checked(view.profile_locked);
+                let _ = app.emit("state-changed", view);
+            }
+            Err(error) => {
+                let core = app.state::<Arc<Controller>>().inner().clone();
+                if let Ok(view) = task(move || core.view()).await {
+                    let _ = menu.set_checked(view.profile_locked);
+                }
+                let message = format!("临时锁定未完成：{error}");
+                log(&message);
+                let _ = app.emit("native-error", message);
+            }
+        }
+        let _ = menu.set_enabled(true);
+        pending.store(false, Ordering::SeqCst);
+    });
+}
+async fn hotkey_on_main<T: Send + 'static>(
+    app: tauri::AppHandle,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let _ = send.send(work());
+    })
+    .map_err(|e| e.to_string())?;
+    task(move || receive.recv().map_err(|e| e.to_string())).await??
+}
+#[tauri::command]
+async fn lock_hotkey_status(app: tauri::AppHandle) -> Result<hotkeys::Status, String> {
+    hotkey_on_main(app, hotkeys::status).await
+}
+#[tauri::command]
+async fn set_lock_hotkey(
+    app: tauri::AppHandle,
+    shortcut: Option<String>,
+    revision: u64,
+) -> Result<hotkeys::Status, String> {
+    if app
+        .state::<Arc<Controller>>()
+        .updating
+        .load(Ordering::SeqCst)
+    {
+        return Err("正在安装更新，请稍候".into());
+    }
+    hotkey_on_main(app, move || hotkeys::set(shortcut, revision)).await
+}
+#[tauri::command]
+async fn lock_hotkey_capture(app: tauri::AppHandle, active: bool) -> Result<(), String> {
+    let handle = app.clone();
+    hotkey_on_main(app, move || {
+        if active && handle.get_webview_window("main").is_none() {
+            return Err("设置窗口已关闭".into());
+        }
+        hotkeys::capture(active);
+        Ok(())
+    })
+    .await
+}
 fn tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::{
         menu::{CheckMenuItem, Menu, MenuItem},
@@ -253,44 +336,16 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let menu = Menu::with_items(app, &[&open, &lock, &quit])?;
-    let lock_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    app.manage(LockControl {
+        menu: lock,
+        pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    });
     let mut builder = TrayIconBuilder::new()
         .tooltip("Rapoo Control · MT760")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "profile-lock" => {
-                if lock_pending.swap(true, Ordering::Relaxed) {
-                    return;
-                }
-                let _ = lock.set_enabled(false);
-                let pending = lock_pending.clone();
-                let app = app.clone();
-                let core = app.state::<Arc<Controller>>().inner().clone();
-                let lock = lock.clone();
-                tauri::async_runtime::spawn(async move {
-                    let result = task(move || core.toggle_profile_lock())
-                        .await
-                        .and_then(|result| result);
-                    match result {
-                        Ok(view) => {
-                            let _ = lock.set_checked(view.profile_locked);
-                            let _ = app.emit("state-changed", view);
-                        }
-                        Err(error) => {
-                            let core = app.state::<Arc<Controller>>().inner().clone();
-                            if let Ok(view) = task(move || core.view()).await {
-                                let _ = lock.set_checked(view.profile_locked);
-                            }
-                            let message = format!("临时锁定未完成：{error}");
-                            log(&message);
-                            let _ = app.emit("native-error", message);
-                        }
-                    }
-                    pending.store(false, Ordering::Relaxed);
-                    let _ = lock.set_enabled(true);
-                });
-            }
+            "profile-lock" => toggle_profile_lock(app),
             "open" => {
                 if let Err(e) = open_window(app) {
                     log(&e);
@@ -636,6 +691,11 @@ fn main() {
         return;
     }
     #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--lock-hotkey-smoke") {
+        hotkeys_smoke::run();
+        return;
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().any(|arg| arg == "--resource-probe") {
         resource_probe::run();
         return;
@@ -826,6 +886,13 @@ fn main() {
             app.manage(Arc::new(cursor_previews::PreviewCache::default()));
             app.manage(Arc::new(updater::Updater::default()));
             tray(app)?;
+            let hotkey_app = app.handle().clone();
+            if let Err(error) = hotkeys::start(
+                app.path().app_data_dir()?.join("global-hotkeys.json"),
+                move || toggle_profile_lock(&hotkey_app),
+            ) {
+                log(&format!("全局快捷键启动失败：{error}"));
+            }
             let display_core = core.clone();
             let display_app = app.handle().clone();
             taskbar::start(
@@ -848,6 +915,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                hotkeys::capture(false);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let core = window.state::<Arc<Controller>>();
@@ -857,6 +927,9 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            lock_hotkey_status,
+            set_lock_hotkey,
+            lock_hotkey_capture,
             load_state,
             initialize_state,
             apply_profile,
@@ -898,6 +971,7 @@ fn main() {
                 }
             }
             if let tauri::RunEvent::Exit = event {
+                hotkeys::stop();
                 switch_popup::stop();
                 taskbar::stop();
             }
