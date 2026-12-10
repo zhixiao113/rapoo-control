@@ -1,6 +1,8 @@
 # Rapoo Control
 
-雷柏 MT760 第三方 Windows 客户端，Rust / Tauri 2 原生后台与蓝白设置界面。当前开发版本 0.3.52，正式版本 0.3.41。
+雷柏 MT760 第三方 Windows 客户端，Rust / Tauri 2 原生后台与蓝白设置界面。当前开发版本 0.3.53，正式版本 0.3.41。
+
+v0.3.53 为基于 v0.3.52 的构建验证预发布，重新构建 Windows 原生 EXE 和安装包；客户端功能沿用 v0.3.52。构建和架构检查使用 Windows 原生 Node/PowerShell。本版不包含尚未复现的 `arch: command not found` 修复。
 
 本仓库保存客户端源代码。可运行 EXE 通过 GitHub Releases 单独发布。不包含构建缓存、抓包资料、反编译分析文档、设备原始数据或原本地仓库历史。
 

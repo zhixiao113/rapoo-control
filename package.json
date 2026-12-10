@@ -1,6 +1,6 @@
 {
   "name": "rapoo-control",
-  "version": "0.3.52",
+  "version": "0.3.53",
   "private": true,
   "type": "module",
   "description": "Rapoo MT760 native Windows client and browser UI preview",

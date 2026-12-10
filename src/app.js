@@ -16,7 +16,7 @@ const cursorSkins = createCursorSkins({ native: nativeHost, invoke: invokeNative
 const aboutPage = createAboutPage({ repaint: () => { if (view === 'about') render(); }, native: nativeHost, invoke: invokeNative, canInstall: () => nativeReady && !nativeBusy && !dialog.open });
 const globalHotkey = createGlobalHotkey({ native: nativeHost, invoke: invokeNative, repaint: () => { if (view === 'settings') render(); }, notify, ready: () => nativeReady && !nativeBusy });
 const installationPage = createInstallation({ native: nativeHost, invoke: invokeNative, repaint: () => { if (view === 'settings') render(); }, notify, ready: () => nativeReady && !nativeBusy });
-const APP_VERSION = '0.3.52';
+const APP_VERSION = '0.3.53';
 let nativeDefaults = [];
 let nativeSnapshot = null;
 let applicationCatalog = null;
