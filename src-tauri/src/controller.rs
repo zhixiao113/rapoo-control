@@ -110,6 +110,18 @@ pub struct Settings {
     pub taskbar_battery: bool,
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub signal_notification: bool,
+    #[serde(default = "default_signal_threshold")]
+    pub signal_threshold_percent: u8,
+    #[serde(default = "default_signal_duration")]
+    pub signal_duration_seconds: u8,
+}
+fn default_signal_threshold() -> u8 {
+    80
+}
+fn default_signal_duration() -> u8 {
+    3
 }
 fn enabled_by_default() -> bool {
     true
@@ -339,6 +351,12 @@ impl UiState {
             })
     }
     pub fn validate(&mut self) -> Result<(), String> {
+        if !(50..=95).contains(&self.settings.signal_threshold_percent)
+            || self.settings.signal_threshold_percent % 5 != 0
+            || ![3, 5, 10].contains(&self.settings.signal_duration_seconds)
+        {
+            return Err("信号不稳提醒阈值或持续时间无效".into());
+        }
         if !(5..=50).contains(&self.settings.low_battery_threshold)
             || self.settings.low_battery_threshold % 5 != 0
         {
@@ -512,6 +530,8 @@ pub struct Persisted {
     pub default_keys: Vec<String>,
     #[serde(default)]
     pub applied_id: Option<String>,
+    #[serde(default)]
+    pub signal_anomalies: Vec<crate::polling_rate::Anomaly>,
 }
 impl Persisted {
     fn migrate_actions(&mut self) -> Result<(), String> {
@@ -607,6 +627,8 @@ pub struct Controller {
     notices: Mutex<crate::switch_notice::Queue>,
     low_battery: Mutex<crate::low_battery::Reminder>,
     battery_display: Mutex<crate::battery_status::DisplayCache>,
+    pub telemetry: std::sync::OnceLock<crate::polling_rate::Store>,
+    signal_pending: AtomicBool,
     path: PathBuf,
 }
 impl Controller {
@@ -677,15 +699,21 @@ impl Controller {
             notices: Mutex::new(Default::default()),
             low_battery: Mutex::new(Default::default()),
             battery_display: Mutex::new(Default::default()),
+            telemetry: std::sync::OnceLock::new(),
+            signal_pending: AtomicBool::new(false),
             path,
         })
     }
     fn persist(&self, saved: &Persisted) -> Result<(), String> {
         use std::io::Write;
+        let mut saved = saved.clone();
+        if let Some(telemetry) = self.telemetry.get() {
+            saved.signal_anomalies = telemetry.anomalies();
+        }
         fs::create_dir_all(self.path.parent().ok_or("配置目录无效")?).map_err(|e| e.to_string())?;
         let temp = self.path.with_extension("json.tmp");
         let mut file = fs::File::create(&temp).map_err(|e| e.to_string())?;
-        file.write_all(&serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())?)
+        file.write_all(&serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
@@ -1029,6 +1057,38 @@ impl Controller {
         }
         result.map(|()| ui)
     }
+    pub fn telemetry_records(&self) -> Vec<crate::polling_rate::Anomaly> {
+        self.saved.lock().unwrap().signal_anomalies.clone()
+    }
+    pub fn flush_telemetry(&self) -> Result<(), String> {
+        let mut saved = self.saved.lock().map_err(|error| error.to_string())?;
+        if let Some(telemetry) = self.telemetry.get() {
+            saved.signal_anomalies = telemetry.anomalies();
+        }
+        self.persist(&saved)
+    }
+    pub fn persist_telemetry_records(
+        &self,
+        records: Vec<crate::polling_rate::Anomaly>,
+    ) -> Result<(), String> {
+        let mut saved = self.saved.lock().map_err(|error| error.to_string())?;
+        saved.signal_anomalies = records;
+        self.persist(&saved)
+    }
+    /// (connected, pollingHz, alertEnabled, thresholdPercent, durationSeconds)
+    pub fn telemetry_policy(&self) -> (bool, u32, bool, u8, u8) {
+        let connected = self.snapshot.lock().unwrap().connected;
+        let saved = self.saved.lock().unwrap();
+        let ui = saved.ui.as_ref();
+        let polling = ui.map_or(1000, |ui| ui.polling);
+        let alert = ui.is_some_and(|ui| ui.settings.signal_notification);
+        let threshold = ui.map_or(80, |ui| ui.settings.signal_threshold_percent);
+        let duration = ui.map_or(3, |ui| ui.settings.signal_duration_seconds);
+        (connected, polling, alert, threshold, duration)
+    }
+    pub fn push_signal_notice(&self) {
+        self.signal_pending.store(true, Ordering::Relaxed);
+    }
     /// GUI timer reads cached state only, without waiting for device IO.
     pub fn take_switch_notice(
         &self,
@@ -1042,6 +1102,7 @@ impl Controller {
         let percent = snapshot.connection.and(snapshot.battery);
         let switches = settings.is_some_and(|s| s.switch_notification);
         let battery = settings.is_some_and(|s| s.low_battery_notification);
+        let signal_enabled = settings.is_some_and(|s| s.signal_notification);
         let threshold = settings.map_or(20, |s| s.low_battery_threshold);
         // Acquire all cache locks before consuming either notification.
         let mut notices = self.notices.try_lock().ok()?;
@@ -1049,12 +1110,19 @@ impl Controller {
         let notice = reminder
             .observe(battery, threshold, percent)
             .map(crate::switch_notice::Notice::battery);
+        let signal = if notice.is_none() && self.signal_pending.load(Ordering::Relaxed) {
+            self.signal_pending.store(false, Ordering::Relaxed);
+            Some(crate::switch_notice::Notice::signal())
+        } else {
+            None
+        };
         let policy = crate::switch_notice::Policy {
             switches,
             battery: battery && percent.is_some(),
+            signal: signal_enabled,
             active_id: saved.ui.as_ref().map(|ui| ui.active_id.clone()),
         };
-        Some((policy, notice.or_else(|| notices.take(switches))))
+        Some((policy, notice.or(signal).or_else(|| notices.take(switches))))
     }
     fn commit_ui_locked(&self, ui: &mut UiState, force: bool) -> Result<(), String> {
         if self.updating.load(Ordering::SeqCst) {
@@ -2640,6 +2708,7 @@ mod tests {
             ui: Some(ui),
             default_keys: vec!["raw:12:1".into(); 11],
             applied_id: None,
+            signal_anomalies: Vec::new(),
         };
         core.persist(&saved).unwrap();
         saved.ui.as_mut().unwrap().active_mut().dpi = 3200;

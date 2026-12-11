@@ -189,6 +189,9 @@ fn native_profile_performance_roundtrip_and_persistence_rollback() {
                 preserve_client_profile: true,
                 taskbar_battery: true,
                 sidebar_collapsed: false,
+                signal_notification: false,
+                signal_threshold_percent: 80,
+                signal_duration_seconds: 3,
             },
             profiles: vec![base, second],
         };

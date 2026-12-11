@@ -187,7 +187,7 @@ fn tick() {
             // one latest profile result waits, so rapid switches cannot pile up.
             let notice = match notice {
                 Some(notice)
-                    if notice.kind == Kind::Switch
+                    if matches!(notice.kind, Kind::Switch | Kind::Signal)
                         && p.shown
                             .as_ref()
                             .is_some_and(|shown| shown.kind == Kind::Battery)
@@ -209,11 +209,16 @@ fn tick() {
                 p.failed = notice.failed;
                 p.shown = Some(notice.clone());
                 p.until = Some(
-                    now + Duration::from_secs(if notice.failed || notice.kind == Kind::Battery {
-                        4
-                    } else {
-                        2
-                    }),
+                    now + Duration::from_secs(
+                        if notice.failed
+                            || notice.kind == Kind::Battery
+                            || notice.kind == Kind::Signal
+                        {
+                            4
+                        } else {
+                            2
+                        },
+                    ),
                 );
                 // Restart from wherever the current fade stands so a fast
                 // follow-up switch eases in instead of flashing back to zero.
@@ -544,7 +549,7 @@ unsafe fn draw_content(
     failed: bool,
 ) {
     let px = |v: f32| v * scale;
-    let accent = if failed {
+    let accent = if failed || notice.kind == Kind::Signal {
         0xFFB3372F
     } else if notice.kind == Kind::Battery {
         0xFFAA6C13
@@ -558,6 +563,8 @@ unsafe fn draw_content(
         graphics,
         if notice.kind == Kind::Battery {
             "低电量提醒"
+        } else if notice.kind == Kind::Signal {
+            "信号提醒"
         } else {
             "配置切换"
         },
@@ -581,6 +588,7 @@ unsafe fn draw_content(
     // Body: the profile name is the headline, the outcome the caption.
     let caption = match &notice.detail {
         _ if notice.kind == Kind::Battery => "请及时为鼠标充电。".to_string(),
+        _ if notice.kind == Kind::Signal => "回报率持续偏低，请靠近接收器或排除干扰。".to_string(),
         Some(detail) => format!("切换失败：{detail}"),
         None => "按键、DPI、报告率与指针速度已同步。".to_string(),
     };
@@ -805,6 +813,7 @@ mod tests {
                 Policy {
                     switches: flag.get(),
                     battery: flag.get(),
+                    signal: flag.get(),
                     active_id: Some(active_profile.borrow().clone()),
                 },
                 source.borrow_mut().take(),

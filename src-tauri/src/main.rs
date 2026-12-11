@@ -19,7 +19,10 @@ mod hotkeys_smoke;
 mod installation;
 mod low_battery;
 mod platform;
+mod polling_input;
+mod polling_rate;
 mod process_tree;
+pub use polling_rate::Service as PollingService;
 mod protocol;
 #[cfg(debug_assertions)]
 mod resource_probe;
@@ -47,6 +50,9 @@ fn log(message: &str) {
     {
         let _ = writeln!(file, "{message}");
     }
+}
+pub(crate) fn log_background(message: &str) {
+    log(message);
 }
 async fn task<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
@@ -150,6 +156,12 @@ async fn set_pointer_speed(
 ) -> Result<u32, String> {
     let core = core.inner().clone();
     task(move || core.set_pointer(value)).await?
+}
+#[tauri::command]
+fn polling_rate_snapshot(
+    monitor: tauri::State<'_, polling_rate::Store>,
+) -> Result<polling_rate::Snapshot, String> {
+    Ok(monitor.snapshot())
 }
 #[tauri::command]
 async fn list_processes() -> Result<Vec<String>, String> {
@@ -963,6 +975,15 @@ fn main() {
             app.manage(Arc::new(cursor_skins::Downloads::default()));
             app.manage(Arc::new(cursor_previews::PreviewCache::default()));
             app.manage(Arc::new(updater::Updater::default()));
+            let telemetry = polling_rate::Store::new();
+            let _ = core.telemetry.set(telemetry.clone());
+            telemetry.restore(core.telemetry_records());
+            app.manage(telemetry.clone());
+            let telemetry_service = polling_input::start(polling_rate::Service::start(
+                telemetry,
+                app.handle().clone(),
+            ));
+            app.manage(telemetry_service);
             tray(app)?;
             let hotkey_app = app.handle().clone();
             if let Err(error) = hotkeys::start(
@@ -1015,6 +1036,7 @@ fn main() {
             apply_profile,
             save_state,
             read_snapshot,
+            polling_rate_snapshot,
             set_dpi,
             set_profile_preference,
             set_polling,
@@ -1044,13 +1066,17 @@ fn main() {
         ])
         .build(tauri::generate_context!());
     match result {
-        Ok(app) => app.run(|_, event| {
+        Ok(app) => app.run(|app, event| {
             if let tauri::RunEvent::Ready = event {
                 if let Err(error) = update_install::confirm_startup() {
                     log(&format!("更新启动确认失败：{error}"));
                 }
             }
             if let tauri::RunEvent::Exit = event {
+                app.state::<PollingService>().stop();
+                if let Err(error) = app.state::<Arc<Controller>>().flush_telemetry() {
+                    log(&format!("回报率记录保存失败：{error}"));
+                }
                 hotkeys::stop();
                 switch_popup::stop();
                 taskbar::stop();

@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 pub enum Kind {
     Switch,
     Battery,
+    Signal,
 }
 #[derive(Clone)]
 pub struct Policy {
     pub switches: bool,
     pub battery: bool,
+    pub signal: bool,
     pub active_id: Option<String>,
 }
 impl Policy {
@@ -23,6 +25,7 @@ impl Policy {
                             && notice.profile_id == self.active_id))
             }
             Kind::Battery => self.battery,
+            Kind::Signal => self.signal,
         }
     }
 }
@@ -46,6 +49,16 @@ impl Notice {
             profile_id: None,
             text: format!("MT760 电量不足：{percent}%"),
             name: format!("MT760 剩余 {percent}%"),
+            detail: None,
+            failed: false,
+        }
+    }
+    pub fn signal() -> Self {
+        Self {
+            kind: Kind::Signal,
+            profile_id: None,
+            text: "MT760 回报率持续偏低，信号可能不稳".into(),
+            name: "回报率异常".into(),
             detail: None,
             failed: false,
         }
@@ -205,6 +218,7 @@ mod tests {
         let mut policy = Policy {
             switches: true,
             battery: true,
+            signal: true,
             active_id: Some("game".into()),
         };
         assert!(policy.allows(&success));

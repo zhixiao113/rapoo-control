@@ -4,6 +4,7 @@ import { createGlobalHotkey } from './global-hotkey.js';
 import { createCursorSkins } from './cursor-skins.js';
 import { capturedShortcut, shortcutAction } from './key-capture.js';
 import { applicationKey, applicationOwner, applicationSelected, updateApplicationBinding } from './application-bindings.js';
+import { pollingRateSegments, signalThresholdOptions } from './polling-view.js';
 import { ACTIONS, BUTTONS, DEFAULT_KEYS, NORMAL_MOUSE_KEYS, DEFAULT_PROFILE_ID, canEditKey, normalizeDefaultProfile, DPI_LEVELS, POLLING_RATES, SINGLE_KEYS, MODIFIER_KEYS, COMMON_PROCESSES, STORAGE_KEY, createState, createProfile, validateState, switchProfile, setProfilePreference, profileForProcess, actionLabel, normalizeProcess, normalizeWebsite, clearDefaultBindings, DEFAULT_BINDING_MESSAGE, connectionPresentation } from './store.js';
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#editor');
@@ -16,7 +17,7 @@ const cursorSkins = createCursorSkins({ native: nativeHost, invoke: invokeNative
 const aboutPage = createAboutPage({ repaint: () => { if (view === 'about') render(); }, native: nativeHost, invoke: invokeNative, canInstall: () => nativeReady && !nativeBusy && !dialog.open });
 const globalHotkey = createGlobalHotkey({ native: nativeHost, invoke: invokeNative, repaint: () => { if (view === 'settings') render(); }, notify, ready: () => nativeReady && !nativeBusy });
 const installationPage = createInstallation({ native: nativeHost, invoke: invokeNative, repaint: () => { if (view === 'settings') render(); }, notify, ready: () => nativeReady && !nativeBusy });
-const APP_VERSION = '0.3.52';
+const APP_VERSION = '0.3.54';
 let nativeDefaults = [];
 let nativeSnapshot = null;
 let applicationCatalog = null;
@@ -35,6 +36,7 @@ let pendingNativeView = null;
 let nativeAppliedId = null;
 let bindingStatus = null;
 let profileLocked = false;
+let pollingSnapshot = null;
 document.documentElement.toggleAttribute('data-native', nativeHost);
 const diagramObserver = new ResizeObserver(updateLeaderLines);
 const paths = {
@@ -52,6 +54,9 @@ const paths = {
   process: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8m-4-4v4M3 8h18"/>',
   search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/>',
   pointer: '<path d="m5 3 14 10-7 1-3 7Z"/>',
+  activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   panelCollapse: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m13 9 3 3-3 3"/>',
 };
 const icon = name => name === 'mouse' ? '<img class="icon" src="./assets/mouse-status.svg" alt="" aria-hidden="true">' : `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.mouse}</svg>`;
@@ -63,7 +68,7 @@ try { const stored = localStorage.getItem(STORAGE_KEY); state = stored ? validat
 catch { state = createState(); storageWarning = '原有本地数据无法加载，暂使用默认预览；原数据未覆盖。'; }
 if (!nativeHost) state = normalizeDefaultProfile(state);
 const requestedView = new URLSearchParams(location.search).get('view');
-let view = ['keys', 'dpi', 'profiles', 'skins', 'settings', 'about'].includes(requestedView) ? requestedView : 'keys';
+let view = ['rate', 'keys', 'dpi', 'profiles', 'skins', 'settings', 'about'].includes(requestedView) ? requestedView : 'keys';
 let collapsed = false;
 let expanded = false;
 let sidebarAnim = '';
@@ -167,7 +172,7 @@ function openDialog(label = '设置') { returnFocus = focusSelector(document.act
 function navigate(nextView) { cursorSkins.leave(); view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); if (view === 'about') void aboutPage.enter(); if (view === 'settings') { void globalHotkey.enter(); void installationPage.enter(); } if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); } }
 function sidebar() {
   const connection = connectionPresentation(nativeSnapshot, nativeHost);
-  return `<aside class="sidebar${state.settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${sidebarAnim ? ` sidebar-anim-${sidebarAnim}` : ''}"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['skins', 'pointer', '\u6307\u9488\u76ae\u80a4'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><button class="nav-item sidebar-about ${view === 'about' ? 'active' : ''}" data-view="about" ${view === 'about' ? 'aria-current="page"' : ''}>${aboutIcon('info')}<span>关于</span></button><button class="nav-item sidebar-toggle" data-setting="sidebarCollapsed" aria-label="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}" title="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}">${icon('panelCollapse')}<span>${state.settings.sidebarCollapsed ? '展开' : '收起'}</span></button><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>${APP_VERSION}</span></div></div></aside>`;
+  return `<aside class="sidebar${state.settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${sidebarAnim ? ` sidebar-anim-${sidebarAnim}` : ''}"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['rate', 'activity', '实时回报率'], ['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['skins', 'pointer', '\u6307\u9488\u76ae\u80a4'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><button class="nav-item sidebar-about ${view === 'about' ? 'active' : ''}" data-view="about" ${view === 'about' ? 'aria-current="page"' : ''}>${aboutIcon('info')}<span>关于</span></button><button class="nav-item sidebar-toggle" data-setting="sidebarCollapsed" aria-label="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}" title="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}">${icon('panelCollapse')}<span>${state.settings.sidebarCollapsed ? '展开' : '收起'}</span></button><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>${APP_VERSION}</span></div></div></aside>`;
 }
 function windowBar() {
   return `<header class="top-bar" data-tauri-drag-region><div class="user-chip"><span class="avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span><div class="user-meta"><b>本地用户</b><small>MT760 无线办公鼠标</small></div><span class="top-sep"></span>${profileSelect()}</div><div class="window-actions"><span class="device-pill">MT760</span><button class="icon-btn" data-action="collapse" aria-label="收起设置窗口">${icon('minus')}</button><button class="icon-btn" data-action="expand" aria-label="切换宽屏预览">${icon('expand')}</button><button class="icon-btn window-close" data-action="collapse" aria-label="关闭设置窗口预览">${icon('close')}</button></div></header>`;
@@ -212,6 +217,48 @@ function updateLeaderLines() {
     lines[index].setAttribute('points', `${startX},${startY} ${elbowX},${startY} ${targetX},${targetY}`);
   });
 }
+function rateView() {
+  const s = pollingSnapshot || {};
+  const live = Number(s.currentHz) || 0;
+  const peak = Number(s.peakHz) || 0;
+  const fluctuation = Number(s.fluctuationHz) || 0;
+  const anomalies = Array.isArray(s.anomalies) ? s.anomalies : [];
+  const samples = Array.isArray(s.samples) ? s.samples : [];
+  const polling = Number(s.polling) || state.polling;
+  const moving = s.moving === true;
+  const connected = s.connected !== false;
+  const liveText = nativeHost && connected ? String(live) : '--';
+  const header = pageHeader('实时回报率', '<span class="live-badge' + (moving ? ' active' : '') + '">' + (nativeHost ? (connected ? (moving ? '后台监控中' : '等待鼠标移动') : '设备未连接') : '本地预览') + '</span>');
+  const metrics = '<div class="metric-grid">' + [
+    ['实时回报率', liveText, 'Hz', 'metric-live'],
+    ['近 60 秒波动', fluctuation ? '±' + Math.round(fluctuation / 2) : '--', 'Hz', ''],
+    ['近 60 秒峰值', peak || '--', 'Hz', ''],
+    ['异常间隔', anomalies.length, '次', 'event-count'],
+  ].map(([label, value, unit, cls]) => '<section class="surface metric' + (cls ? ' ' + cls : '') + '"><span>' + label + '</span><output>' + value + '</output><small>' + unit + '</small></section>').join('') + '</div>';
+  const grid = (() => {
+    const min = Math.round(polling * 0.75);
+    const max = Math.round(polling * 1.15);
+    const gridLines = [1.1, 1, 0.9, 0.8].map((m) => {
+      const value = Math.round(polling * m);
+      const y = 18 + (max - value) / (max - min) * 296;
+      return '<line class="chart-grid-line" data-ratio="' + m + '" x1="50" y1="' + y + '" x2="884" y2="' + y + '"/><text class="chart-axis-label" data-ratio="' + m + '" x="44" y="' + (y + 4) + '" text-anchor="end">' + value + '</text>' + (m === 1 ? '<line class="chart-target-line" data-ratio="1" x1="50" y1="' + y + '" x2="884" y2="' + y + '"/>' : '');
+    }).join('');
+    const newestAt = Date.now();
+    const segments = pollingRateSegments(samples, polling, newestAt);
+    const trace = segments.map(points => '<polyline class="chart-trace" points="' + points + '"/>').join('');
+    return '<div class="chart-stage"><svg class="rate-chart" viewBox="0 0 900 310" preserveAspectRatio="none" role="img" aria-label="实时回报率曲线">' + gridLines + trace + '</svg></div><div class="chart-caption"><span>60 秒前</span><span>采样时间</span><span>现在</span></div>';
+  })();
+  const anomalyRows = anomalies.slice(-5).map((a) => {
+    const t = new Date(Number(a.atMs) || Date.now());
+    const time = t.toLocaleTimeString('zh-CN', { hour12: false });
+    return '<div class="event-row"><span>' + time + '</span><span>' + (Number(a.minimumHz) || 0) + ' Hz</span><span>' + (Number(a.maximumIntervalMs) || 0) + ' ms</span><span>' + Math.round((Number(a.durationMs) || 0) / 1000) + ' 秒</span><span class="event-recovered">' + (a.active ? '进行中' : a.recovered === false ? '监测中断' : '已恢复') + '</span></div>';
+  }).join('');
+  const eventCard = '<section class="surface event-card"><div class="card-heading"><h2>' + icon('clock') + ' 异常间隔记录</h2><small>最近 ' + anomalies.length + ' 次</small></div>' + (anomalyRows || '<p class="empty-hint">' + (nativeHost ? '暂无异常间隔记录。' : '接入设备后显示真实记录。') + '</p>') + '<p class="event-note">按移动输入的异常低频率与间隔估算，不等同于 USB 物理丢包；静止或休眠不计入。</p></section>';
+  const alertMain = '<div class="alert-main"><span class="alert-icon">' + icon('bell') + '</span><div><h2>信号不稳提醒</h2><p>回报率持续低于阈值时，在右下角提示信号不稳。</p></div><button class="switch' + (state.settings.signalNotification ? ' on' : '') + '" data-setting="signalNotification" role="switch" aria-checked="' + Boolean(state.settings.signalNotification) + '" aria-label="信号不稳提醒"><span></span></button></div>';
+  const alertRule = '<div class="alert-rule' + (state.settings.signalNotification ? ' enabled' : '') + '"><label for="signal-threshold">低于</label><select id="signal-threshold" aria-label="信号不稳提醒阈值" class="text-input" ' + (state.settings.signalNotification ? '' : 'disabled') + '>' + signalThresholdOptions().map(v => '<option value="' + v + '" ' + (state.settings.signalThresholdPercent === v ? 'selected' : '') + '>' + v + '%</option>').join('') + '</select><label for="signal-duration">并持续</label><select id="signal-duration" aria-label="信号不稳提醒持续时间" class="text-input" ' + (state.settings.signalNotification ? '' : 'disabled') + '>' + [3, 5, 10].map(v => '<option value="' + v + '" ' + (state.settings.signalDurationSeconds === v ? 'selected' : '') + '>' + v + ' 秒</option>').join('') + '</select><span>时提醒</span></div>';
+  const alertCard = '<section class="surface alert-card">' + alertMain + alertRule + '</section>';
+  return header + metrics + '<section class="surface chart-card"><div class="chart-heading"><h2>' + icon('activity') + ' 回报率趋势 <span class="live-badge' + (moving ? ' active' : '') + '">' + (moving ? '实时' : '待机') + '</span></h2><div class="chart-reading"><output class="chart-live">' + liveText + '</output><small>Hz</small><span>当前回报率 · 持续更新</span></div><div class="rate-pill">' + polling + ' Hz 档位</div></div>' + grid + '<div class="chart-footer"><span class="instruction">' + icon('info') + ' 移动鼠标时采集输入事件；静止时频率下降不代表设备异常。</span><span>近 60 秒</span></div></section>' + eventCard + alertCard;
+}
 function keysView() {
   return `<section class="key-surface"><div class="mouse-diagram"><img class="diagram-mouse" src="./assets/mt760-silver.png" alt="MT760 银色鼠标按键示意图"><svg class="leader-lines" viewBox="0 0 1000 560" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="leader-line-gradient" x1="0" y1="0" x2="1" y2="0" gradientUnits="objectBoundingBox"><stop offset="0" stop-color="#91a8c2"/><stop offset=".52" stop-color="#849dbb"/><stop offset="1" stop-color="#9aaec8"/></linearGradient><filter id="leader-line-glow" x="-30%" y="-80%" width="160%" height="260%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="1.65" result="blur"/><feFlood flood-color="#74a8e7" flood-opacity=".58" result="blue"/><feComposite in="blue" in2="blur" operator="in" result="halo"/><feMerge><feMergeNode in="halo"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>${callouts.map(({ i }) => `<polyline data-key="${i}"/>`).join('')}</svg>${callouts.map(({ i, side, y }) => `<button class="callout ${side}" style="--y:${y}%" data-key="${i}" aria-label="设置${BUTTONS[i]}，当前${esc(actionLabel(active().keys[i]))}"><span class="callout-label">${esc(actionLabel(active().keys[i]))}</span><span class="callout-point"></span></button>`).join('')}</div></section>`;
 }
@@ -250,7 +297,7 @@ function render() {
   document.documentElement.dataset.design = 'blue';
   document.documentElement.toggleAttribute('data-native-ready', nativeReady);
   app.inert = nativeHost && (!nativeReady || nativeBusy);
-  app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ keys: keysView, dpi: dpiView, profiles: profilesView, skins: cursorSkins.render, settings: settingsView, about: () => aboutPage.render(APP_VERSION) })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
+  app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ rate: rateView, keys: keysView, dpi: dpiView, profiles: profilesView, skins: cursorSkins.render, settings: settingsView, about: () => aboutPage.render(APP_VERSION) })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
   renderedView = view;
   if (view === 'settings' && !collapsed) app.querySelector('main').insertAdjacentHTML('beforeend', batterySettings() + bindingOverview());
   const nextMain = app.querySelector('main');
@@ -511,6 +558,12 @@ app.addEventListener('change', async event => {
   if (event.target.id === 'battery-threshold') {
     await save({ ...state, settings: { ...state.settings, lowBatteryThreshold: Number(event.target.value) } }); return;
   }
+  if (event.target.id === 'signal-threshold') {
+    await save({ ...state, settings: { ...state.settings, signalThresholdPercent: Number(event.target.value) } }); return;
+  }
+  if (event.target.id === 'signal-duration') {
+    await save({ ...state, settings: { ...state.settings, signalDurationSeconds: Number(event.target.value) } }); return;
+  }
   if (event.target.id === 'skin-style') { cursorSkins.filter(event.target.value); return; }
   if (event.target.id === 'profile-select') chooseProfile(event.target.value);
   if (event.target.id === 'dpi-range') await setPreference('dpi', Number(event.target.value));
@@ -668,6 +721,68 @@ async function setPreference(field, value) {
   }
   finally { setBusy(false); }
 }
+function applyRateSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return;
+  const previousAnomalies = JSON.stringify(pollingSnapshot?.anomalies || []);
+  pollingSnapshot = snapshot;
+  if (view !== 'rate' || collapsed) return;
+  const live = Number(snapshot.currentHz) || 0;
+  const connected = snapshot.connected !== false;
+  const moving = snapshot.moving === true;
+  const setText = (selector, text) => { const el = app.querySelector(selector); if (el) el.textContent = text; };
+  setText('.metric-live output', nativeHost && connected ? String(live) : '--');
+  const badges = app.querySelectorAll('.chart-heading .live-badge');
+  badges.forEach(b => { b.textContent = moving ? '实时' : '待机'; b.classList.toggle('active', moving); });
+  setText('.chart-live', nativeHost && connected ? String(live) : '--');
+  const headerBadge = app.querySelector('.page-header .live-badge');
+  if (headerBadge) {
+    headerBadge.textContent = connected ? (moving ? '后台监控中' : '等待鼠标移动') : '设备未连接';
+    headerBadge.classList.toggle('active', moving && connected);
+  }
+  const pollingPill = app.querySelector('.rate-pill');
+  if (pollingPill) pollingPill.textContent = (Number(snapshot.polling) || state.polling) + ' Hz 档位';
+  const samples = Array.isArray(snapshot.samples) ? snapshot.samples : [];
+  const polling = Number(snapshot.polling) || state.polling;
+  const chart = app.querySelector('.rate-chart');
+  if (chart) {
+    const min = Math.round(polling * .75), max = Math.round(polling * 1.15);
+    chart.querySelectorAll('[data-ratio]').forEach(el => {
+      const value = Math.round(polling * Number(el.dataset.ratio));
+      const y = 18 + (max - value) / (max - min) * 296;
+      if (el.tagName.toLowerCase() === 'text') { el.textContent = String(value); el.setAttribute('y', String(y + 4)); }
+      else { el.setAttribute('y1', String(y)); el.setAttribute('y2', String(y)); }
+    });
+  }
+  if (chart) {
+    chart.querySelectorAll('.chart-trace').forEach(trace => trace.remove());
+  }
+  if (chart && connected && samples.length > 1) {
+    const min = Math.round(polling * 0.75);
+    const max = Math.round(polling * 1.15);
+    const newestAt = Date.now();
+    pollingRateSegments(samples, polling, newestAt).forEach(points => {
+      const trace = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      trace.setAttribute('class', 'chart-trace');
+      trace.setAttribute('points', points);
+      chart.appendChild(trace);
+    });
+  }
+  const anomalies = Array.isArray(snapshot.anomalies) ? snapshot.anomalies : [];
+  if (JSON.stringify(anomalies) !== previousAnomalies) {
+    const card = app.querySelector('.event-card');
+    if (card) card.outerHTML = '<section class="surface event-card"><div class="card-heading"><h2>' + icon('clock') + ' 异常间隔记录</h2><small>最近 ' + anomalies.length + ' 次</small></div>' + (anomalies.slice(-5).map((a) => {
+      const time = new Date(Number(a.atMs) || Date.now()).toLocaleTimeString('zh-CN', { hour12: false });
+      return '<div class="event-row"><span>' + time + '</span><span>' + (Number(a.minimumHz) || 0) + ' Hz</span><span>' + (Number(a.maximumIntervalMs) || 0) + ' ms</span><span>' + Math.round((Number(a.durationMs) || 0) / 1000) + ' 秒</span><span class="event-recovered">' + (a.active ? '进行中' : a.recovered === false ? '监测中断' : '已恢复') + '</span></div>';
+    }).join('') || '<p class="empty-hint">暂无异常间隔记录。</p>') + '<p class="event-note">按移动输入的异常低频率与间隔估算，不等同于 USB 物理丢包；静止或休眠不计入。</p></section>';
+    setText('.metric .event-count', String(anomalies.length));
+  }
+  const metricOutputs = app.querySelectorAll('.metric-grid .metric output');
+  if (metricOutputs.length >= 4) {
+    metricOutputs[1].textContent = snapshot.fluctuationHz ? '±' + Math.round(Number(snapshot.fluctuationHz) / 2) : '--';
+    metricOutputs[2].textContent = snapshot.peakHz ? String(snapshot.peakHz) : '--';
+    metricOutputs[3].textContent = String(anomalies.length);
+  }
+}
 function acceptSnapshot(snapshot, syncPreferences = true) {
   if (snapshot.revision != null && snapshot.revision < nativeRevision) return;
   nativeSnapshot = snapshot; nativeMessage = snapshot.message;
@@ -703,12 +818,14 @@ async function startNative() {
         if (bindingStatus && event.payload.sequence <= bindingStatus.sequence) return;
         bindingStatus = event.payload; const panel = app.querySelector('.binding-overview'); if (panel) panel.outerHTML = bindingOverview();
       });
+      await window.__TAURI__.event.listen('polling-rate', event => applyRateSnapshot(event.payload));
     }
     const stored = await invokeNative('load_state');
     if (stored?.ui) adoptNativeView(stored);
     if (stored?.default_keys?.length === 11) nativeDefaults = [...stored.default_keys];
     const snapshot = await invokeNative('read_snapshot');
     acceptSnapshot(snapshot);
+    try { applyRateSnapshot(await invokeNative('polling_rate_snapshot')); } catch { /* Telemetry may not start on this machine. */ }
     if (!stored?.ui) {
       if (!hadStoredState && snapshot.connected && snapshot.actions?.length === 11) {
         state.profiles = state.profiles.map(profile => ({ ...profile, keys: [...snapshot.actions] }));

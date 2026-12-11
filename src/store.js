@@ -59,7 +59,7 @@ export function connectionPresentation(snapshot, native = true) {
 }
 export function createState() {
   return { version: 3, activeId: 'daily', ...DEFAULT_PERFORMANCE,
-    settings: { releaseWindow: true, startAtLogin: false, autoSwitch: true, launcherUsesDefault: false, switchNotification: true, lowBatteryNotification: true, lowBatteryThreshold: 20, preserveClientProfile: true, taskbarBattery: true, sidebarCollapsed: false },
+    settings: { releaseWindow: true, startAtLogin: false, autoSwitch: true, launcherUsesDefault: false, switchNotification: true, lowBatteryNotification: true, lowBatteryThreshold: 20, preserveClientProfile: true, taskbarBattery: true, sidebarCollapsed: false, signalNotification: false, signalThresholdPercent: 80, signalDurationSeconds: 3 },
     profiles: [{ ...createProfile('daily', '默认配置'), keys: [...NORMAL_MOUSE_KEYS] }, createProfile('creative', '游戏配置'), createProfile('focus', '专注模式')],
   };
 }
@@ -121,6 +121,12 @@ export function validateState(value) {
   const threshold = value.settings?.lowBatteryThreshold ?? defaults.lowBatteryThreshold;
   if (!Number.isInteger(threshold) || threshold < 5 || threshold > 50 || threshold % 5 !== 0) throw new Error('低电量提醒阈值需为 5–50%，步长 5%。');
   settings.lowBatteryThreshold = threshold;
+  const signalThreshold = value.settings?.signalThresholdPercent ?? defaults.signalThresholdPercent;
+  if (!Number.isInteger(signalThreshold) || signalThreshold < 50 || signalThreshold > 95 || signalThreshold % 5 !== 0) throw new Error('信号不稳提醒阈值需为 50–95%，步长 5%。');
+  const signalDuration = value.settings?.signalDurationSeconds ?? defaults.signalDurationSeconds;
+  if (![3, 5, 10].includes(signalDuration)) throw new Error('信号不稳提醒持续时间需为 3 / 5 / 10 秒。');
+  settings.signalThresholdPercent = signalThreshold;
+  settings.signalDurationSeconds = signalDuration;
   return { version: 3, activeId: value.activeId, dpi: selected.dpi, polling: selected.polling, pointerSpeed: selected.pointerSpeed, settings, profiles };
 }
 export function switchProfile(state, id) {
