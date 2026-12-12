@@ -8,6 +8,16 @@ const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8
 const standalone = process.argv.includes('--standalone');
 const staged = process.argv.includes('--stage');
 if (standalone && staged) throw new Error('Choose --standalone or --stage');
+if (staged) {
+  const updater = await readFile(path.join(root, 'src-tauri/src/updater.rs'), 'utf8');
+  const key = updater.match(/^pub const UPDATE_PUBLIC_KEY:\s*&str\s*=\s*"([^"]+)";/m)?.[1];
+  const localOnly = key === 'REPLACE_WITH_MINISIGN_PUBLIC_KEY' && process.argv.includes('--allow-placeholder-key');
+  if (localOnly) console.warn('Local testing only. Do not distribute this placeholder-key build.');
+  else if (!/^RW[Q-T][A-Za-z0-9+/]{53}$/.test(key ?? '') || Buffer.from(key, 'base64').subarray(0, 2).toString('hex') !== '4564') {
+    console.error('UPDATE_PUBLIC_KEY is missing, invalid or a placeholder. Use --allow-placeholder-key only for local tests.');
+    process.exit(1);
+  }
+}
 function run(command,args) {
   return new Promise((resolve,reject)=>{
     const child=spawn(command,args,{cwd:root,windowsHide:true,stdio:'inherit',env:{...process.env,CARGO_INCREMENTAL:'0'}});
