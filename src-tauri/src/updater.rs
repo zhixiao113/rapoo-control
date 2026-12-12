@@ -20,7 +20,7 @@ use windows::{
 };
 
 pub const REPOSITORY: &str = "https://github.com/zhixiao113/rapoo-control";
-pub const UPDATE_PUBLIC_KEY: &str = "RWS5YIGQ5dC0asnavSceAXkztdx34fhkdk3SDbrldl3Gfczmx4Dg5poT";
+pub const UPDATE_PUBLIC_KEY: &str = "RWQQLnbEIJttk7TXw9Y63u+HjSgUb76tkGvwFBPl2GAIEmLvWHdOWSi+";
 const MAX_SIGNATURE: u64 = 4096;
 const API: &str = "https://api.github.com/repos/zhixiao113/rapoo-control/releases?per_page=100";
 pub const MAX_EXE: u64 = 128 * 1024 * 1024;
