@@ -26,12 +26,13 @@ test('downloaded library, filters and retry preserve mode; late downloads cannot
       if (command === 'cursor_skin_status') return structuredClone(records);
       if (command === 'download_cursor_skin') return new Promise(resolve => { resolveDownload = resolve; });
       if (command === 'enable_cursor_skin') { if (failEnable) throw Error('Cannot apply'); records = [{ id: args.id, status: 'downloaded', enabled: true }]; return structuredClone(records); }
+      if (command === 'disable_cursor_skin') { records = records.map(r => ({ ...r, enabled: false })); return structuredClone(records); }
       if (command === 'delete_cursor_skin') { records = []; return []; }
     } });
     skins.observe(); await skins.enter({ library: true });
     failCatalog = false; await skins.action('reload');
     assert.match(skins.render(), /id="skin-library-tab"[^>]*aria-selected="true"/); assert.equal(count(skins), 1);
-    assert.ok(skins.render().includes('>已启用</button>'));
+    assert.ok(skins.render().includes('>取消启用</button>'));
     skins.search('Rose'); skins.filter('动态'); assert.equal(count(skins), 0);
     skins.filter('极简'); assert.equal(count(skins), 1);
     skins.leave(); const before = paints; await skins.enter();
@@ -42,9 +43,13 @@ test('downloaded library, filters and retry preserve mode; late downloads cannot
     listener({ payload: { id: 'bibata-ice', status: 'downloaded', enabled: false } });
     await skins.action('enable', 'bibata-ice');
     resolveDownload({ id: 'bibata-ice', status: 'downloaded', enabled: false }); await download;
-    assert.ok(skins.render().includes('>已启用</button>'));
+    assert.ok(skins.render().includes('>取消启用</button>'));
     failEnable = true; await skins.action('enable', 'rose-pine');
-    assert.ok(skins.render().includes('>已启用</button>'));
+    assert.ok(skins.render().includes('>取消启用</button>'));
+    await skins.action('disable', 'rose-pine');
+    assert.ok(skins.render().includes('>启用</button>') && !skins.render().includes('>取消启用</button>'));
+    failEnable = false; await skins.action('enable', 'rose-pine');
+    assert.ok(skins.render().includes('>取消启用</button>'));
     const deleted = skins.action('download', 'bibata-amber');
     listener({ payload: { id: 'bibata-amber', status: 'downloaded', enabled: false } });
     await skins.action('delete', 'bibata-amber');
@@ -88,13 +93,15 @@ test('cursor page only downloads after action; handles progress/cancel/retry and
       if (command === 'download_cursor_skin') return new Promise(resolve => { resolveDownload = resolve; });
       if (command === 'cancel_cursor_skin') { resolveDownload({ id: args.id, status: 'cancelled', received: 0 }); }
       if (command === 'enable_cursor_skin') return [{ id: args.id, status: 'downloaded', enabled: true }];
+      if (command === 'disable_cursor_skin') return [{ id: args.id, status: 'downloaded', enabled: false }];
+      if (command === 'import_cursor_skin') return { cancelled: true, records: [] };
       if (command === 'delete_cursor_skin') return [];
     } });
     assert.equal(fetchCount, 0); skins.observe(); await skins.enter();
     assert.equal(fetchCount, 2); assert.equal(calls.some(c => c.command === 'download_cursor_skin'), false);
     assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length, catalog.length);
     skins.filter('像素风'); assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length, 1);
-    skins.filter('二次元'); assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length, 1);
+    skins.filter('二次元'); assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length, 5);
     skins.filter('全部');
     skins.search('Dawn'); assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length, 1); skins.search('');
     const attempt = skins.action('download', 'bibata-ice');
@@ -107,9 +114,12 @@ test('cursor page only downloads after action; handles progress/cancel/retry and
     assert.ok(skins.render().includes('>删除</button>') && skins.render().includes('>启用</button>'));
     listener({payload:{id:'bibata-ice',status:'downloaded',received:10277542}});
     await skins.action('enable', 'bibata-ice'); assert.equal(calls.at(-1).command, 'enable_cursor_skin');
-    assert.ok(skins.render().includes('>已启用</button>'));
+    assert.ok(skins.render().includes('>取消启用</button>'));
+    await skins.action('disable', 'bibata-ice'); assert.equal(calls.at(-1).command, 'disable_cursor_skin');
+    assert.ok(skins.render().includes('>启用</button>') && !skins.render().includes('>取消启用</button>'));
+    await skins.action('enable', 'bibata-ice'); assert.equal(calls.at(-1).command, 'enable_cursor_skin');
     await skins.action('delete', 'bibata-ice'); assert.equal(calls.at(-1).command, 'delete_cursor_skin');
-    assert.ok(!skins.render().includes('>已启用</button>'));
+    assert.ok(!skins.render().includes('>取消启用</button>'));
     await skins.enter({library:true}); assert.match(skins.render(), /id="skin-library-tab"[^>]*aria-selected="true"/);
     assert.equal((skins.render().match(/class="skin-card"/g) ?? []).length,0);
     await skins.enter();
@@ -124,7 +134,46 @@ test('cursor page only downloads after action; handles progress/cancel/retry and
     assert.equal(repaint, previous); assert.ok(!skins.render().includes('<img src=x'));
     assert.ok(skins.render().includes('下载目录'));
     assert.equal(calls.some(c => ['save_state', 'apply_profile', 'set_profile_preference'].includes(c.command)), false);
-    assert.deepEqual(messages, ['指针皮肤已启用。', '皮肤已删除。']);
+    assert.deepEqual(messages, ['指针皮肤已启用。', '已取消启用，恢复原指针方案。', '指针皮肤已启用。', '皮肤已删除。']);
     assert.equal(CURSOR_COLLECTIONS.length,2);
+  } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; globalThis.document = originalDocument; }
+});
+
+test('library import flow shows local skins with cancel-restore button', async () => {
+  const originalFetch = globalThis.fetch, originalWindow = globalThis.window, originalDocument = globalThis.document;
+  const messages = [], calls = [];
+  let records = [];
+  globalThis.fetch = async () => ({ ok: true, json: async () => structuredClone(catalog) });
+  globalThis.window = { __TAURI__: { event: { listen: async () => {} } } };
+  globalThis.document = { querySelector: () => null };
+  try {
+    const skins = createCursorSkins({ native: true, notify: m => messages.push(m), repaint: () => {}, invoke: async (command, args) => {
+      calls.push({ command, args });
+      if (command === 'cursor_skin_status') return structuredClone(records);
+      if (command === 'import_cursor_skin') {
+        if (args.mode === 'folder') return { cancelled: true, records: [] };
+        records = [{ id: 'local-demo-ab12cd34', status: 'downloaded', enabled: false, imported: true, name: '演示皮肤', received: 2048 }];
+        return { cancelled: false, records: structuredClone(records) };
+      }
+      if (command === 'enable_cursor_skin') { records = records.map(r => ({ ...r, enabled: r.id === args.id })); return structuredClone(records); }
+      if (command === 'disable_cursor_skin') { records = records.map(r => ({ ...r, enabled: false })); return structuredClone(records); }
+    } });
+    skins.observe(); await skins.enter({ library: true });
+    assert.ok(skins.render().includes('导入压缩包') && skins.render().includes('导入文件夹'));
+    assert.ok(skins.render().includes('暂无匹配的已下载皮肤'));
+    await skins.action('import-folder');
+    assert.equal(messages.at(-1), '已取消导入。');
+    await skins.action('import');
+    assert.equal(calls.at(-1).args.mode, 'file');
+    assert.ok(skins.render().includes('演示皮肤'));
+    assert.ok(skins.render().includes('本地导入 · 无预览') && skins.render().includes('已导入 · 本地文件'));
+    assert.ok(skins.render().includes('>启用</button>'));
+    await skins.action('enable', 'local-demo-ab12cd34');
+    assert.equal(calls.at(-1).command, 'enable_cursor_skin');
+    assert.ok(skins.render().includes('>取消启用</button>'));
+    await skins.action('disable', 'local-demo-ab12cd34');
+    assert.equal(calls.at(-1).command, 'disable_cursor_skin');
+    assert.ok(skins.render().includes('>启用</button>') && !skins.render().includes('>取消启用</button>'));
+    assert.deepEqual(messages, ['已取消导入。', '皮肤已导入，可在仓库中启用。', '指针皮肤已启用。', '已取消启用，恢复原指针方案。']);
   } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; globalThis.document = originalDocument; }
 });

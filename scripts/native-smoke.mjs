@@ -85,7 +85,7 @@ try {
   await page.locator('[data-dpi="2400"]').click(); await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-busy'));
   results.push('A pending preference request stays with its captured profile; newer foreground selection wins.');
   await page.getByRole('button',{name:'按键设置',exact:true}).click();
-  await page.locator('[data-key="6"]').click();
+  await page.locator('button[data-key="6"]').click();
   await page.getByRole('tab',{name:'组合键',exact:true}).click();
   await page.getByRole('button',{name:'自定义按键',exact:true}).click(); await page.keyboard.press('F8');
   holdSave=true; releaseSave=null;
@@ -100,7 +100,7 @@ try {
   await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-busy'));
   results.push('Queued foreground switch cannot claim the edited profile is the newly active applied profile.');
   await page.getByRole('button', { name: '按键设置', exact: true }).click();
-  await page.locator('[data-key="6"]').click();
+  await page.locator('button[data-key="6"]').click();
   await page.getByRole('tab', { name: '组合键', exact: true }).click();
   await page.getByRole('button', { name: '自定义按键', exact: true }).click(); await page.keyboard.press('F8');
   ui = switchProfile(ui,'creative'); applied = 'creative'; revision++;
@@ -109,13 +109,13 @@ try {
   await page.getByRole('status').filter({ hasText: '按键配置已保存' }).waitFor();
   assert.equal(ui.profiles[0].keys[6],'F8'); assert.equal(ui.profiles[1].keys[6],'forward');
   results.push('Key draft stays bound to the profile opened, even after background auto-switch.');
-  await page.locator('[data-key="6"]').click();
+  await page.locator('button[data-key="6"]').click();
   await page.getByRole('tab', { name: '组合键', exact: true }).click();
   for (const modifier of ['Ctrl', 'Shift']) await page.locator(`[name="modifier"][value="${modifier}"]`).locator('..').click();
   await page.getByRole('button', { name: '确定', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('#editor').open);
   assert.equal(ui.profiles[1].keys[6], 'Shift');
-  await page.locator('[data-key="6"]').click();
+  await page.locator('button[data-key="6"]').click();
   assert.equal(await page.locator('[name="modifier"]:checked').inputValue(), 'Shift');
   assert.equal(await page.locator('.capture-key').textContent(), '自定义按键');
   await page.getByRole('button', { name: '自定义按键', exact: true }).click(); await page.keyboard.press('F8');
@@ -123,14 +123,14 @@ try {
   await page.getByRole('button', { name: '确定', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('#editor').open);
   assert.equal(ui.profiles[1].keys[6], 'F8');
-  await page.locator('[data-key="6"]').click();
+  await page.locator('button[data-key="6"]').click();
   assert.equal(await page.locator('[name="modifier"]:checked').count(), 1);
   assert.equal(await page.locator('[name="modifier"]:checked').inputValue(), '');
   await page.locator('#disable-key').locator('..').click();
   await page.getByRole('button', { name: '确定', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('#editor').open);
   assert.equal(ui.profiles[1].keys[6], 'disabled');
-  await page.locator('[data-key="6"]').click();
+  await page.locator('button[data-key="6"]').click();
   assert.equal(await page.locator('#disable-key').isChecked(), true);
   await page.getByRole('button', { name: '恢复默认', exact: true }).click();
   assert.equal(await page.locator('#disable-key').isChecked(), false);
@@ -141,30 +141,54 @@ try {
   for (const defaultAction of ['combo:Ctrl+F8', 'combo:Ctrl+Alt+F8', 'disabled']) {
     const eventView = view(); eventView.default_keys[6] = defaultAction;
     await page.evaluate(payload => window.__listeners['state-changed']({ payload }), eventView);
-    await page.locator('[data-key="6"]').click();
+    await page.locator('button[data-key="6"]').click();
     await page.getByRole('button', { name: '恢复默认', exact: true }).click();
     assert.equal(await page.locator('#disable-key').isChecked(), defaultAction === 'disabled');
     if (defaultAction.startsWith('combo:')) {
       assert.equal(await page.locator('[role="tab"][data-key-tab="combo"]').getAttribute('aria-selected'), 'true');
-      assert.equal(await page.locator('[name="modifier"]:checked').count(), 0);
-      assert.equal(await page.locator('.capture-key').textContent(), '自定义按键');
-      await page.getByRole('button', { name: '确定', exact: true }).click();
-      assert.equal(await page.locator('#editor').isVisible(), true);
+      assert.equal(await page.locator('[name="modifier"]:checked').inputValue(), '');
+      assert.equal(await page.locator('.capture-key').textContent(), defaultAction.slice(6).replaceAll('+', ' + '));
     }
     await page.getByRole('button', { name: '关闭按键设置', exact: true }).click();
   }
   results.push('Restoring a combination or disabled default correctly restores every dialog control.');
   ui.profiles[1].keys[6] = 'combo:Ctrl+F8'; revision++;
   await page.evaluate(payload => window.__listeners['state-changed']({ payload }), view());
-  await page.locator('[data-key="6"]').click();
+  await page.locator('button[data-key="6"]').click();
   await page.getByRole('button', { name: '确定', exact: true }).click();
-  assert.equal(await page.locator('#editor').isVisible(), true);
+  await page.waitForFunction(() => !document.querySelector('#editor').open);
   assert.equal(ui.profiles[1].keys[6], 'combo:Ctrl+F8');
+  await page.locator('button[data-key="6"]').click();
   await page.locator('[name="modifier"][value="Ctrl"]').locator('..').click();
   await page.getByRole('button', { name: '确定', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('#editor').open);
   assert.equal(ui.profiles[1].keys[6], 'Ctrl');
-  results.push('Legacy Ctrl+F8 stays untouched until explicit reselection, then Ctrl saves without the old F8.');
+  results.push('Existing Ctrl+F8 reopens and saves intact; choosing standalone Ctrl clears its old F8.');
+  for (const [shortcut, expected] of [['Control+c','combo:Ctrl+C'], ['Alt+a','combo:Alt+A'], ['Control+Shift+s','combo:Ctrl+Shift+S'], ['Control+Alt+F8','combo:Ctrl+Alt+F8'], ['Control+Enter','combo:Ctrl+Enter'], ['Shift+Space','combo:Shift+Space'], ['Shift+Tab','combo:Shift+Tab'], ['Alt+Escape','combo:Alt+Escape'], ['F8','F8']]) {
+    await page.locator('button[data-key="6"]').click();
+    await page.getByRole('button', { name: '自定义按键', exact: true }).click();
+    await page.keyboard.press(shortcut);
+    assert.equal(await page.locator('.capture-key').getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('.capture-key').textContent(), expected.replace('combo:', '').replaceAll('+', ' + '));
+    await page.getByRole('button', { name: '确定', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#editor').open);
+    assert.equal(ui.profiles[1].keys[6], expected);
+    await page.locator('button[data-key="6"]').click();
+    assert.equal(await page.locator('.capture-key').textContent(), expected.replace('combo:', '').replaceAll('+', ' + '));
+    if (expected === 'combo:Ctrl+Alt+F8') await page.screenshot({ path: 'artifacts/key-shortcut-native-mock.png' });
+    await page.getByRole('button', { name: '关闭按键设置', exact: true }).click();
+  }
+  await page.locator('button[data-key="6"]').click();
+  await page.getByRole('button', { name: '自定义按键', exact: true }).click();
+  await page.keyboard.press('Control');
+  assert.equal(await page.locator('.capture-key').getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  assert.equal(await page.locator('#editor').isVisible(), true);
+  assert.equal(ui.profiles[1].keys[6], 'F8');
+  await page.keyboard.press('Alt+a');
+  await page.getByRole('button', { name: '关闭按键设置', exact: true }).click();
+  assert.equal(ui.profiles[1].keys[6], 'F8');
+  results.push('Custom single/multi-modifier capture, save, reopen, modifier-only rejection and cancel pass.');
   await page.getByRole('button', { name: '软件设置', exact: true }).click();
   holdSave = true; releaseSave = null;
   await page.getByRole('switch', { name: '关闭窗口时释放界面', exact: true }).click();

@@ -188,5 +188,65 @@
     "release": "v1.1.0",
     "repository": "https://github.com/rose-pine/cursors",
     "src": "./assets/cursor-previews/371f1c77e814303ba43e77e5034cbe19246e4f50dd0c07fdc86dedab91b51f42.webp"
+  },
+  "stmc-forty-five-degree": {
+    "author": "Sam Toki Studio",
+    "bytes": 27984,
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%202%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "release": "v10.01",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "src": "./assets/cursor-previews/c8b11aaebd5b1cb7793244dc77db90e22724e480fa37e5b0df6dc54fb45a9e03.webp"
+  },
+  "stmc-genshin": {
+    "author": "Sam Toki Studio",
+    "bytes": 43844,
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%203%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "release": "v10.01",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "src": "./assets/cursor-previews/34686ac23b1469b18cdba15f97a0fc79eb878bc42cd71bbc1cf935f56a5b58ee.webp"
+  },
+  "stmc-genshin-furina": {
+    "author": "Sam Toki Studio",
+    "bytes": 65552,
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%206%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "release": "v10.01",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "src": "./assets/cursor-previews/e53bcc8255c19ee3c43e946231cd5232022232797359c879e58c54f9186477e7.webp"
+  },
+  "stmc-genshin-nahida": {
+    "author": "Sam Toki Studio",
+    "bytes": 53000,
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%204%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "release": "v10.01",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "src": "./assets/cursor-previews/ec683fdb3ac71f9ef079c14d4e49dd69cb702c5f91dd54b9bfff994cb5723f13.webp"
+  },
+  "stmc-silent-witch": {
+    "author": "Sam Toki Studio",
+    "bytes": 49066,
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%207%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "release": "v10.01",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "src": "./assets/cursor-previews/24c9dd7ec44b5dd75896adfe687892ae77dff487160f80fe4c00933b071a7a7b.webp"
+  },
+  "stmc-standard": {
+    "author": "Sam Toki Studio",
+    "bytes": 28750,
+    "license": "CC BY-NC-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "preview": "https://raw.githubusercontent.com/SamToki/Sam-Toki-Mouse-Cursors/v10.01/PREVIEW/STMC%201%20%E9%A2%84%E8%A7%88%20Preview.png",
+    "release": "v10.01",
+    "repository": "https://github.com/SamToki/Sam-Toki-Mouse-Cursors",
+    "src": "./assets/cursor-previews/1513c63d3e73b2eca8e5c43e546bf06eb7aa3ec3468dc9b96afe4da4daa29194.webp"
   }
 }

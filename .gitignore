@@ -11,9 +11,6 @@ artifacts/
 *.pfx
 *.p12
 settings.json
-docs/
-AGENTS.md
-TODO.md
 .DS_Store
 Thumbs.db
 

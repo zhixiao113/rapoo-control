@@ -333,6 +333,10 @@ pub fn restore_for_delete(folder: &Path, id: &str) -> Result<(), String> {
     }
     Ok(())
 }
+/// 取消启用：恢复启用前的指针方案，保留已安装的皮肤文件，可随时重新启用。
+pub fn disable(folder: &Path, id: &str) -> Result<(), String> {
+    restore_for_delete(folder, id)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -100,9 +100,14 @@ pub fn run_radio() {
 }
 pub fn run() {
     let app = tauri::Builder::default().setup(|app| {
+        let core = Arc::new(crate::Controller::new(
+            std::path::PathBuf::from("artifacts").join(format!("taskbar-fixture-unused-{}.json", std::process::id()))
+        ).map_err(std::io::Error::other)?);
+        core.taskbar_fixture_sample(Some(81));
+        let display_core = core.clone();
         let desired = Arc::new(AtomicU8::new(1));
         let timer_source = desired.clone();
-        crate::taskbar::start(move || match timer_source.load(Ordering::Relaxed) { 0 => Some((false, None)), 1 => Some((true, None)), _ => None }, |_| {})?;
+        crate::taskbar::start(move || match timer_source.load(Ordering::Relaxed) { 0 => Some((false, None)), 1 => display_core.taskbar_battery(), _ => None }, |_| {})?;
         let handle = app.handle().clone();
         std::thread::spawn(move || {
             let mut samples = Vec::new();
@@ -114,12 +119,13 @@ pub fn run() {
                     })??;
                     if before["alive"] != true || before["visible"] != true { return Err(format!("indicator missing before close: {before}")); }
                     gui(&handle, |app| app.get_webview_window("main").unwrap().destroy().map_err(|e| e.to_string()))??;
+                    core.taskbar_fixture_sample(None);
                     std::thread::sleep(Duration::from_millis(1700));
                     let after = gui(&handle, |app| {
                         let before_refresh = crate::taskbar::lifecycle_probe();
                         serde_json::json!({"webviewGone":app.get_webview_window("main").is_none(),"afterClose":before_refresh})
                     })?;
-                    let valid = after["webviewGone"] == true && after["afterClose"]["alive"] == true && after["afterClose"]["visible"] == true && after["afterClose"]["ticks"].as_u64() > before["ticks"].as_u64();
+                    let valid = after["webviewGone"] == true && after["afterClose"]["alive"] == true && after["afterClose"]["visible"] == true && after["afterClose"]["battery"] == 81 && after["afterClose"]["ticks"].as_u64() > before["ticks"].as_u64();
                     samples.push(serde_json::json!({"cycle":cycle,"before":before,"after":after}));
                     if !valid { return Err("indicator disappeared after WebView release".into()); }
                 }
@@ -134,7 +140,7 @@ pub fn run() {
                 desired.store(1, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(1200));
                 let restored = gui(&handle, |_| crate::taskbar::lifecycle_probe())?;
-                if restored["alive"] != true || restored["visible"] != true { return Err("re-enabling without a WebView must recreate the indicator".into()); }
+                if restored["alive"] != true || restored["visible"] != true || restored["battery"] != 81 { return Err("re-enabling without a WebView must recreate the percentage indicator".into()); }
                 samples.push(serde_json::json!({"busyCache":busy,"disabled":disabled,"restored":restored}));
                 Ok(())
             })();

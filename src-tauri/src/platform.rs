@@ -1,4 +1,22 @@
 use core::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
+static DEVICE_EPOCH: AtomicU64 = AtomicU64::new(0);
+pub fn device_epoch() -> u64 {
+    DEVICE_EPOCH.load(Ordering::Relaxed)
+}
+pub fn note_device_event(message: u32, code: usize) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WM_DEVICECHANGE, WM_POWERBROADCAST,
+    };
+    // DBT_DEVNODES_CHANGED is broadcast to top-level windows. The existing OSD
+    // owns that window even while hidden; no extra helper or UI is required.
+    if (message == WM_DEVICECHANGE && code == 0x0007)
+        || (message == WM_POWERBROADCAST
+            && (code == PBT_APMRESUMEAUTOMATIC as usize || code == PBT_APMRESUMESUSPEND as usize))
+    {
+        DEVICE_EPOCH.fetch_add(1, Ordering::Relaxed);
+    }
+}
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0,
@@ -38,10 +56,14 @@ fn wide(value: &str) -> Vec<u16> {
 pub struct AppInstance {
     _mutex: Handle,
     event: Handle,
+    exit: Handle,
 }
 impl AppInstance {
     pub fn take_open_request(&self) -> bool {
         unsafe { WaitForSingleObject(self.event.0, 0) == WAIT_OBJECT_0 }
+    }
+    pub fn take_exit_request(&self) -> bool {
+        unsafe { WaitForSingleObject(self.exit.0, 0) == WAIT_OBJECT_0 }
     }
 }
 pub fn single_instance() -> Result<Option<AppInstance>, String> {
@@ -61,9 +83,15 @@ pub fn single_instance() -> Result<Option<AppInstance>, String> {
             CreateEventW(None, false, false, PCWSTR(event_name.as_ptr()))
                 .map_err(|e| e.to_string())?,
         );
+        let exit_name = wide(r"Local\RapooControl.MT760.InstallExit");
+        let exit = Handle(
+            CreateEventW(None, false, false, PCWSTR(exit_name.as_ptr()))
+                .map_err(|e| e.to_string())?,
+        );
         Ok(Some(AppInstance {
             _mutex: mutex,
             event,
+            exit,
         }))
     }
 }
@@ -165,6 +193,11 @@ pub fn launcher_ancestors(
     roots: &[String],
     expected_path: &str,
 ) -> Vec<crate::process_tree::Process> {
+    // Neither an unbound setup nor an unknown foreground path can inherit a
+    // launcher rule. Avoid opening a process and allocating its path buffer.
+    if roots.is_empty() || expected_path.is_empty() {
+        return Vec::new();
+    }
     use std::{
         collections::HashSet,
         sync::{Mutex, OnceLock},
@@ -194,10 +227,7 @@ pub fn launcher_ancestors(
         let Some((born, path)) = process_identity(foreground_pid) else {
             return Vec::new();
         };
-        if expected_path.is_empty() || path != expected_path {
-            return Vec::new();
-        }
-        if roots.is_empty() {
+        if path != expected_path {
             return Vec::new();
         }
         if cache.roots != roots || cache.refreshed.elapsed() >= Duration::from_secs(1) {
@@ -340,7 +370,7 @@ pub fn autostart(enabled: bool) -> Result<(), String> {
         );
         status.ok().map_err(|e| e.to_string())?;
         let result = if enabled {
-            let exe = std::env::current_exe().map_err(|e| e.to_string());
+            let exe = crate::installation::startup_executable();
             match exe {
                 Ok(exe) => {
                     let command = wide(&format!("\"{}\" --background", exe.display()));

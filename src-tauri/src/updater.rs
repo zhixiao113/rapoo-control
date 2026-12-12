@@ -20,6 +20,8 @@ use windows::{
 };
 
 pub const REPOSITORY: &str = "https://github.com/zhixiao113/rapoo-control";
+pub const UPDATE_PUBLIC_KEY: &str = "RWQQLnbEIJttk7TXw9Y63u+HjSgUb76tkGvwFBPl2GAIEmLvWHdOWSi+";
+const MAX_SIGNATURE: u64 = 4096;
 const API: &str = "https://api.github.com/repos/zhixiao113/rapoo-control/releases?per_page=100";
 pub const MAX_EXE: u64 = 128 * 1024 * 1024;
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -65,6 +67,7 @@ impl Default for Status {
 struct Candidate {
     version: Version,
     url: String,
+    signature_url: String,
     bytes: u64,
     digest: String,
 }
@@ -94,6 +97,21 @@ impl Drop for Busy<'_> {
     }
 }
 impl Updater {
+    pub(crate) fn prepare_setup_exit(
+        &self,
+        core: &crate::Controller,
+        skins: &crate::cursor_skins::Downloads,
+    ) -> Result<(), String> {
+        let _busy = self.gate()?;
+        let _skins = skins
+            .operation
+            .try_lock()
+            .map_err(|_| "指针皮肤操作尚未完成")?;
+        let _io = core.io.try_lock().map_err(|_| "鼠标设置尚未保存完成")?;
+        core.updating.store(true, Ordering::SeqCst);
+        skins.updating.store(true, Ordering::SeqCst);
+        Ok(())
+    }
     fn gate(&self) -> Result<Busy<'_>, String> {
         self.busy
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -194,7 +212,21 @@ fn candidate(release: &Release, v: Version) -> Result<Candidate, String> {
         .as_deref()
         .and_then(sha256)
         .ok_or("发布包缺少 GitHub SHA256 摘要，已阻止自动安装")?;
+    let signature_name = format!("{}.minisig", asset.name);
+    let mut signatures = release
+        .assets
+        .iter()
+        .filter(|a| a.name == signature_name && a.state == "uploaded");
+    let signature = signatures.next().ok_or("更新包缺少签名，已拒绝")?;
+    if signatures.next().is_some()
+        || !(1..=MAX_SIGNATURE).contains(&signature.size)
+        || !allowed_url(&signature.browser_download_url, false)
+        || signature.browser_download_url != format!("{expected}.minisig")
+    {
+        return Err("更新包签名地址、数量或大小无效".into());
+    }
     Ok(Candidate {
+        signature_url: signature.browser_download_url.clone(),
         version: v,
         url: expected,
         bytes: asset.size,
@@ -262,6 +294,35 @@ pub fn verify_exe(path: &Path, bytes: u64, digest: &str) -> Result<(), String> {
         return Err("更新包不是适用的 Windows x64 程序".into());
     }
     Ok(())
+}
+fn verify_signature(key: &str, bytes: &[u8], signature: &str) -> Result<(), String> {
+    let public = minisign_verify::PublicKey::from_base64(key)
+        .map_err(|_| "更新公钥未配置或无效，已拒绝更新")?;
+    let signature =
+        minisign_verify::Signature::decode(signature).map_err(|_| "更新包签名格式无效")?;
+    public
+        .verify(bytes, &signature, false)
+        .map_err(|_| "更新包签名校验失败".into())
+}
+
+fn verify_download(path: &Path, c: &Candidate) -> Result<(), String> {
+    let mut signature = Vec::new();
+    fetch(&c.signature_url, MAX_SIGNATURE, |chunk| {
+        signature.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(c.bytes + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != c.bytes || format!("{:x}", Sha256::digest(&bytes)) != c.digest {
+        return Err("更新包已更改".into());
+    }
+    verify_signature(
+        UPDATE_PUBLIC_KEY,
+        &bytes,
+        std::str::from_utf8(&signature).map_err(|_| "签名编码无效")?,
+    )
 }
 struct Internet(*mut core::ffi::c_void);
 impl Internet {
@@ -438,6 +499,7 @@ pub fn network_probe() -> Result<serde_json::Value, String> {
     file.sync_all().map_err(|e| e.to_string())?;
     drop(file);
     verify_exe(&path, candidate.bytes, &candidate.digest)?;
+    verify_download(&path, &candidate)?;
     Ok(
         serde_json::json!({"latest":latest.to_string(),"current":env!("CARGO_PKG_VERSION"),"downloaded":downloaded,"digest":candidate.digest,"verified":true,"executed":false}),
     )
@@ -585,6 +647,10 @@ pub async fn download_update(
                     return Err("下载已取消".into());
                 }
                 verify_exe(&partial, c.bytes, &c.digest)?;
+                verify_download(&partial, &c)?;
+                if state.cancel.load(Ordering::SeqCst) {
+                    return Err("下载已取消".into());
+                }
                 fs::rename(&partial, folder.join("package.exe")).map_err(|e| e.to_string())?;
                 Ok(Prepared {
                     folder: folder.clone(),
@@ -694,21 +760,98 @@ pub fn open_project_link(destination: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn setup_exit_waits_for_existing_operations_and_only_then_freezes_mutations() {
+        let core = crate::Controller::new(std::env::temp_dir().join(format!(
+            "rapoo-setup-gate-unused-{}.json",
+            std::process::id()
+        )))
+        .unwrap();
+        let skins = crate::cursor_skins::Downloads::default();
+        let updater = Updater::default();
+        {
+            let _io = core.io.lock().unwrap();
+            assert!(updater.prepare_setup_exit(&core, &skins).is_err());
+        }
+        {
+            let _skins = skins.operation.lock().unwrap();
+            assert!(updater.prepare_setup_exit(&core, &skins).is_err());
+        }
+        {
+            let _updater = updater.gate().unwrap();
+            assert!(updater.prepare_setup_exit(&core, &skins).is_err());
+        }
+        assert!(!core.updating.load(Ordering::SeqCst));
+        assert!(!skins.updating.load(Ordering::SeqCst));
+        updater.prepare_setup_exit(&core, &skins).unwrap();
+        assert!(core.updating.load(Ordering::SeqCst));
+        assert!(skins.updating.load(Ordering::SeqCst));
+    }
+    // Public prehashed vector from minisign-verify 0.3.0 (unsigned first line replaced).
+    const TEST_KEY: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const TEST_SIG: &str = "test vector
+RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=
+trusted comment: timestamp:1633700835\tfile:test\tprehashed
+wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJAgAooBQ==";
+
+    #[test]
+    fn signature_release_public_key_parses() {
+        minisign_verify::PublicKey::from_base64(UPDATE_PUBLIC_KEY).unwrap();
+        assert!(verify_signature(UPDATE_PUBLIC_KEY, b"test", TEST_SIG).is_err());
+    }
+    #[test]
+    fn signature_valid() {
+        verify_signature(TEST_KEY, b"test", TEST_SIG).unwrap();
+    }
+    #[test]
+    fn signature_rejects_tampering() {
+        assert!(verify_signature(TEST_KEY, b"Test", TEST_SIG).is_err());
+    }
+    #[test]
+    fn signature_rejects_placeholder() {
+        assert!(verify_signature("REPLACE_WITH_MINISIGN_PUBLIC_KEY", b"test", TEST_SIG).is_err());
+    }
+    #[test]
+    fn signature_required() {
+        let mut r = release("v1.0.0", false);
+        r.assets.pop();
+        assert_eq!(
+            candidate(&r, Version::new(1, 0, 0)).err().as_deref(),
+            Some("更新包缺少签名，已拒绝")
+        );
+    }
+    #[test]
+    fn signature_rejects_foreign_url() {
+        let mut r = release("v1.0.0", false);
+        r.assets[1].browser_download_url = "https://example.org/RapooControl.exe.minisig".into();
+        assert!(candidate(&r, Version::new(1, 0, 0)).is_err());
+    }
     fn release(tag: &str, prerelease: bool) -> Release {
         Release {
             tag_name: tag.into(),
             draft: false,
             prerelease,
             body: None,
-            assets: vec![Asset {
-                name: "RapooControl.exe".into(),
-                size: 1_000_000,
-                state: "uploaded".into(),
-                browser_download_url: format!(
-                    "{REPOSITORY}/releases/download/{tag}/RapooControl.exe"
-                ),
-                digest: Some(format!("sha256:{}", "a".repeat(64))),
-            }],
+            assets: vec![
+                Asset {
+                    name: "RapooControl.exe".into(),
+                    size: 1_000_000,
+                    state: "uploaded".into(),
+                    browser_download_url: format!(
+                        "{REPOSITORY}/releases/download/{tag}/RapooControl.exe"
+                    ),
+                    digest: Some(format!("sha256:{}", "a".repeat(64))),
+                },
+                Asset {
+                    name: "RapooControl.exe.minisig".into(),
+                    size: 300,
+                    state: "uploaded".into(),
+                    browser_download_url: format!(
+                        "{REPOSITORY}/releases/download/{tag}/RapooControl.exe.minisig"
+                    ),
+                    digest: None,
+                },
+            ],
         }
     }
     #[test]
@@ -743,7 +886,20 @@ mod tests {
     #[test]
     fn assets_require_exact_repository_url_size_and_github_digest() {
         let mut r = release("v0.4.0", false);
+        r.assets.push(Asset {
+            name: "RapooControl-Setup.exe".into(),
+            size: 2_000_000,
+            state: "uploaded".into(),
+            browser_download_url: format!(
+                "{REPOSITORY}/releases/download/v0.4.0/RapooControl-Setup.exe"
+            ),
+            digest: Some(format!("sha256:{}", "b".repeat(64))),
+        });
         assert!(candidate(&r, version(&r.tag_name).unwrap()).is_ok());
+        assert!(candidate(&r, version(&r.tag_name).unwrap())
+            .unwrap()
+            .url
+            .ends_with("/RapooControl.exe"));
         r.assets[0].digest = None;
         assert!(candidate(&r, version(&r.tag_name).unwrap()).is_err());
         r.assets[0].digest = Some(format!("sha256:{}", "a".repeat(64)));

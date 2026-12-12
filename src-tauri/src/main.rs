@@ -3,6 +3,7 @@ mod actions;
 mod applications;
 mod auto_switch;
 mod battery;
+mod battery_status;
 mod bindings;
 mod connection;
 mod controller;
@@ -12,529 +13,62 @@ mod cursor_scheme;
 mod cursor_skins;
 mod cursor_thumbnail;
 mod hid;
+mod hotkeys;
+#[cfg(debug_assertions)]
+mod hotkeys_smoke;
+mod installation;
+mod low_battery;
 mod platform;
+mod polling_input;
+mod polling_rate;
 mod process_tree;
+pub use polling_rate::Service as PollingService;
+mod background;
+mod commands;
+mod diagnostics;
 mod protocol;
+#[cfg(debug_assertions)]
+mod resource_probe;
 mod switch_notice;
 mod switch_popup;
 mod taskbar;
 #[cfg(debug_assertions)]
 mod taskbar_lifecycle;
+mod tray;
 mod update_install;
 mod updater;
+mod window;
 
-use controller::{Controller, Snapshot, StateView, UiState, NORMAL_MOUSE_KEYS};
-use std::{
-    io::Write,
-    sync::{atomic::Ordering, Arc},
-    time::{Duration, Instant},
-};
+use background::background;
+use controller::Controller;
+use diagnostics::{log, log_background, restore_normal_default};
+use std::sync::Arc;
 use tauri::{Emitter, Manager};
-
-fn log(message: &str) {
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::env::temp_dir().join("rapoo-control.log"))
-    {
-        let _ = writeln!(file, "{message}");
-    }
-}
-async fn task<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|e| e.to_string())
-}
-#[tauri::command]
-async fn read_snapshot(core: tauri::State<'_, Arc<Controller>>) -> Result<Snapshot, String> {
-    let core = core.inner().clone();
-    task(move || core.read()).await
-}
-#[tauri::command]
-async fn load_state(core: tauri::State<'_, Arc<Controller>>) -> Result<StateView, String> {
-    let core = core.inner().clone();
-    task(move || core.view()).await
-}
-#[tauri::command]
-async fn initialize_state(
-    core: tauri::State<'_, Arc<Controller>>,
-    ui: UiState,
-) -> Result<StateView, String> {
-    let core = core.inner().clone();
-    task(move || core.initialize(ui)).await?
-}
-#[tauri::command]
-async fn apply_profile(
-    core: tauri::State<'_, Arc<Controller>>,
-    id: String,
-) -> Result<StateView, String> {
-    let core = core.inner().clone();
-    task(move || core.apply_profile(&id)).await?
-}
-#[tauri::command]
-async fn save_state(
-    core: tauri::State<'_, Arc<Controller>>,
-    ui: UiState,
-    revision: Option<u64>,
-) -> Result<StateView, String> {
-    let core = core.inner().clone();
-    task(move || core.save_ui(ui, revision)).await?
-}
-#[tauri::command]
-async fn set_profile_preference(
-    core: tauri::State<'_, Arc<Controller>>,
-    profile_id: String,
-    revision: u64,
-    field: String,
-    value: u32,
-) -> Result<StateView, String> {
-    let core = core.inner().clone();
-    task(move || core.set_profile_preference(&profile_id, revision, &field, value)).await?
-}
-#[tauri::command]
-async fn set_dpi(core: tauri::State<'_, Arc<Controller>>, dpi: u32) -> Result<u32, String> {
-    let core = core.inner().clone();
-    task(move || core.set_dpi(dpi)).await?
-}
-#[tauri::command]
-async fn set_polling(core: tauri::State<'_, Arc<Controller>>, rate: u32) -> Result<u32, String> {
-    let core = core.inner().clone();
-    task(move || core.set_polling(rate)).await?
-}
-#[tauri::command]
-async fn set_pointer_speed(
-    core: tauri::State<'_, Arc<Controller>>,
-    value: u32,
-) -> Result<u32, String> {
-    let core = core.inner().clone();
-    task(move || core.set_pointer(value)).await?
-}
-#[tauri::command]
-async fn list_processes() -> Result<Vec<String>, String> {
-    task(platform::processes).await?
-}
-#[tauri::command]
-async fn list_applications() -> Result<applications::Catalog, String> {
-    task(applications::catalog).await?
-}
-#[tauri::command]
-async fn list_game_executables(path: String) -> Result<Vec<applications::Application>, String> {
-    task(move || applications::game_executables(&path)).await?
-}
-#[tauri::command]
-async fn choose_program_files(
-    app: tauri::AppHandle,
-) -> Result<Vec<applications::Application>, String> {
-    let owner = app
-        .get_webview_window("main")
-        .ok_or("设置窗口未打开")?
-        .hwnd()
-        .map_err(|e| e.to_string())?
-        .0 as usize;
-    task(move || applications::choose_programs(owner)).await?
-}
-
-fn open_window(app: &tauri::AppHandle) -> Result<(), String> {
-    struct Opening(Arc<Controller>);
-    impl Drop for Opening {
-        fn drop(&mut self) {
-            self.0.opening_client.store(false, Ordering::Relaxed);
-        }
-    }
-    let core = app.state::<Arc<Controller>>().inner().clone();
-    core.opening_client.store(true, Ordering::Relaxed);
-    let _opening = Opening(core);
-    if let Some(window) = app.get_webview_window("main") {
-        window.unminimize().map_err(|e| e.to_string())?;
-        window.show().map_err(|e| e.to_string())?;
-        window.set_focus().map_err(|e| e.to_string())
-    } else {
-        let window = tauri::WebviewWindowBuilder::new(
-            app,
-            "main",
-            tauri::WebviewUrl::App("index.html".into()),
-        )
-        .title("Rapoo Control")
-        .inner_size(1180., 780.)
-        .min_inner_size(900., 620.)
-        .center()
-        .decorations(false)
-        .build()
-        .map_err(|e| e.to_string())?;
-        window.set_focus().map_err(|e| e.to_string())
-    }
-}
+use tray::{toggle_profile_lock, tray};
+use window::{close_window, open_window};
 #[cfg(debug_assertions)]
-fn open_lifecycle_window(app: &tauri::AppHandle) -> Result<(), String> {
-    if app.get_webview_window("main").is_none() {
-        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-            .visible(false)
-            .build()
-            .map_err(|e| e.to_string())?;
-    }
-    let window = app
-        .get_webview_window("main")
-        .ok_or("lifecycle window missing")?;
-    window
-        .set_position(tauri::PhysicalPosition::new(-30000, -30000))
-        .map_err(|e| e.to_string())?;
-    unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-            windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0),
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
-        );
-    }
-    Ok(())
-}
-fn close_window(app: &tauri::AppHandle, core: &Controller) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("main") {
-        let release = core.load().ui.is_none_or(|ui| ui.settings.release_window);
-        if release {
-            window.destroy().map_err(|e| e.to_string())?;
-        } else {
-            window.hide().map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-#[tauri::command]
-fn window_action(
-    app: tauri::AppHandle,
-    core: tauri::State<'_, Arc<Controller>>,
-    action: String,
-) -> Result<(), String> {
-    match action.as_str() {
-        "close" => close_window(&app, &core),
-        "minimize" => app
-            .get_webview_window("main")
-            .ok_or("窗口未打开")?
-            .minimize()
-            .map_err(|e| e.to_string()),
-        "maximize" => {
-            let window = app.get_webview_window("main").ok_or("窗口未打开")?;
-            if window.is_maximized().map_err(|e| e.to_string())? {
-                window.unmaximize()
-            } else {
-                window.maximize()
-            }
-            .map_err(|e| e.to_string())
-        }
-        "open" => open_window(&app),
-        "quit" => {
-            app.exit(0);
-            Ok(())
-        }
-        _ => Err("窗口操作无效".into()),
-    }
-}
-fn tray(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::{
-        menu::{Menu, MenuItem},
-        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    };
-    let open = MenuItem::with_id(app, "open", "打开设置", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出 Rapoo Control", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
-    let mut builder = TrayIconBuilder::new()
-        .tooltip("Rapoo Control · MT760")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => {
-                if let Err(e) = open_window(app) {
-                    log(&e);
-                }
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
-                if let Err(e) = open_window(tray.app_handle()) {
-                    log(&e);
-                }
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
-    Ok(())
-}
-fn background(app: tauri::AppHandle, core: Arc<Controller>, instance: Arc<platform::AppInstance>) {
-    enum Completion {
-        Battery(Option<Snapshot>),
-        Configuration(Option<Snapshot>),
-        Switch {
-            sample: auto_switch::ForegroundSample,
-            result: Result<Option<UiState>, String>,
-            current: bool,
-        },
-    }
-    std::thread::spawn(move || {
-        let mut work = auto_switch::BackgroundTask::new();
-        let mut battery_at = Instant::now();
-        let mut configuration_at = Instant::now();
-        let mut connection_at = Instant::now();
-        let mut previous = None;
-        let mut previous_target = None;
-        let mut title_rules = false;
-        let mut preserve_client_profile = true;
-        let mut fallback = auto_switch::DefaultFallback::default();
-        let mut title_generation = u64::MAX;
-        let mut window_id = usize::MAX;
-        let mut process = String::new();
-        let mut process_path = String::new();
-        let mut path_at = Instant::now();
-        let mut retry_at: Option<Instant> = None;
-        let mut last_error = String::new();
-        loop {
-            std::thread::sleep(Duration::from_millis(100));
-            if core.updating.load(Ordering::SeqCst) {
-                continue;
-            }
-            if let Some(completed) = work.poll() {
-                match completed {
-                    Ok(Completion::Battery(snapshot)) => {
-                        battery_at = Instant::now()
-                            + Duration::from_secs(if snapshot.is_some() { 30 } else { 1 });
-                        if let Some(snapshot) = snapshot {
-                            let _ = app.emit("device-snapshot", &snapshot);
-                        }
-                    }
-                    Ok(Completion::Configuration(snapshot)) => {
-                        configuration_at = Instant::now()
-                            + Duration::from_secs(if snapshot.is_some() { 30 } else { 1 });
-                        if let Some(snapshot) = snapshot {
-                            let _ = app.emit("device-snapshot", &snapshot);
-                        }
-                    }
-                    Ok(Completion::Switch {
-                        sample,
-                        result,
-                        current,
-                    }) => {
-                        previous = auto_switch::completed_sample(sample, current);
-                        if !current {
-                            window_id = usize::MAX;
-                        }
-                        match result {
-                            Ok(Some(_)) => {
-                                if app.get_webview_window("main").is_some() {
-                                    let _ = app.emit("state-changed", core.view());
-                                }
-                                last_error.clear();
-                            }
-                            Ok(None) => {}
-                            Err(error) => {
-                                if app.get_webview_window("main").is_some() {
-                                    let _ = app.emit("state-changed", core.view());
-                                }
-                                if !error.contains("编码尚未核验") {
-                                    retry_at = Some(Instant::now() + Duration::from_secs(5));
-                                }
-                                if error != last_error {
-                                    log(&error);
-                                    let _ = app.emit("native-error", &error);
-                                    last_error = error;
-                                }
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        log(&error);
-                        retry_at = Some(Instant::now() + Duration::from_secs(1));
-                    }
-                }
-            }
-            if instance.take_open_request() {
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    if let Err(error) = open_window(&handle) {
-                        log(&error);
-                    }
-                });
-            }
-            let generation = core.generation.load(Ordering::Relaxed);
-            if title_generation != generation {
-                (title_rules, preserve_client_profile) = core.auto_switch_options();
-                title_generation = generation;
-            }
-            let current_window = platform::foreground_window_id();
-            let client_focused = core.opening_client.load(Ordering::Relaxed)
-                || platform::is_client_window(current_window)
-                || app
-                    .get_webview_window("main")
-                    .is_some_and(|window| window.is_focused().unwrap_or(false));
-            let hold_client = client_focused && preserve_client_profile;
-            if hold_client {
-                // Re-evaluate after editing even when returning to the same
-                // external window and title. Battery polling is independent.
-                window_id = usize::MAX;
-                previous = None;
-                retry_at = None;
-            } else if window_id != current_window || Instant::now() >= path_at {
-                process_path =
-                    platform::process_path_for_window(current_window).unwrap_or_default();
-                process = process_path.rsplit('\\').next().unwrap_or("").to_owned();
-                window_id = current_window;
-                path_at = Instant::now() + Duration::from_secs(1);
-            }
-            let title = if !client_focused && title_rules && platform::is_browser(&process) {
-                platform::foreground_title()
-            } else {
-                String::new()
-            };
-            // Update the fallback timer on every sample, including returning
-            // to the same bound window that needs no new device write.
-            let target = if hold_client {
-                None
-            } else {
-                core.auto_switch_target(&process, &process_path, &title, client_focused)
-            };
-            let target_ready =
-                fallback.ready(target.as_deref(), preserve_client_profile, Instant::now());
-            if target != previous_target {
-                previous = None;
-                previous_target = target.clone();
-            }
-            let sample = auto_switch::ForegroundSample {
-                process: process.clone(),
-                title: title.clone(),
-                revision: generation,
-                window: current_window,
-                path: process_path.clone(),
-            };
-            let phase = if retry_at.is_some() {
-                "error"
-            } else if !target_ready {
-                "pending"
-            } else {
-                "switching"
-            };
-            if let Some(status) =
-                core.update_binding_status(&process, &process_path, &title, client_focused, phase)
-            {
-                let _ = app.emit("binding-status", &status);
-            }
-            if !hold_client
-                && (!process.is_empty() || client_focused)
-                && !work.busy()
-                && target_ready
-                && (previous.as_ref() != Some(&sample)
-                    || retry_at.is_some_and(|at| Instant::now() >= at))
-            {
-                retry_at = None;
-                let mut sample = sample;
-                let device_core = core.clone();
-                work.start(move || {
-                    let (result, revision, current) = device_core.auto_switch_current(
-                        current_window,
-                        &sample.process,
-                        &sample.path,
-                        &sample.title,
-                        client_focused,
-                    );
-                    sample.revision = revision;
-                    Completion::Switch {
-                        sample,
-                        result,
-                        current,
-                    }
-                });
-            }
-            if !work.busy() && Instant::now() >= battery_at {
-                let device_core = core.clone();
-                work.start(move || Completion::Battery(device_core.refresh_battery()));
-            }
-            // Full audits remain available for physical DPI/external changes,
-            // but run only in an idle worker slot, after switching and battery.
-            if !work.busy() && Instant::now() >= configuration_at {
-                let device_core = core.clone();
-                work.start(move || Completion::Configuration(device_core.refresh_configuration()));
-            }
-            if Instant::now() >= connection_at {
-                if let Some(snapshot) = core.refresh_connection() {
-                    if snapshot.connection == Some(connection::Connection::Bluetooth) {
-                        battery_at = Instant::now();
-                    }
-                    let _ = app.emit("device-snapshot", &snapshot);
-                }
-                connection_at = Instant::now() + Duration::from_secs(3);
-            }
-        }
-    });
-}
-fn restore_normal_default(app_data: std::path::PathBuf) -> Result<serde_json::Value, String> {
-    let core = Controller::new(app_data.join("settings.json"))?;
-    let before = core.read();
-    if !before.connected || before.keys.len() != 11 {
-        return Err("MT760未连接或键位快照不完整，未应用默认配置".into());
-    }
-    let mut ui = core.load().ui.ok_or("配置尚未初始化")?;
-    let profile = ui
-        .profiles
-        .iter_mut()
-        .find(|profile| profile.id == "daily")
-        .ok_or("默认配置不存在")?;
-    let expected_performance = (
-        Some(profile.dpi),
-        Some(profile.polling),
-        Some(profile.pointer_speed),
-    );
-    for (index, name) in NORMAL_MOUSE_KEYS.iter().enumerate() {
-        if index != 3 {
-            profile.keys[index] = (*name).into();
-        }
-    }
-    ui.active_id = "daily".into();
-    core.save_ui(ui, None)?;
-    core.apply_profile("daily")?;
-    let after = core.read();
-    if !after.connected || after.keys.len() != 11 {
-        return Err("默认配置已应用但读回失败".into());
-    }
-    for (index, (key, action)) in after.keys.iter().zip(NORMAL_MOUSE_KEYS).enumerate() {
-        if index != 3 {
-            let expected = actions::encode(action)?;
-            if *key != expected {
-                return Err(format!("默认配置键位 {index} 回读不一致"));
-            }
-        } else if *key != before.keys[index] {
-            return Err("保留键位回读不一致".into());
-        }
-    }
-    for (name, current, previous) in [
-        ("DPI", after.dpi, expected_performance.0),
-        ("报告率", after.polling, expected_performance.1),
-        ("指针速度", after.pointer_speed, expected_performance.2),
-        ("DPI档位", after.dpi_index, before.dpi_index),
-    ] {
-        if current != previous {
-            return Err(format!("默认配置{name}回读不一致"));
-        }
-    }
-    Ok(serde_json::json!({
-        "status": "applied_and_verified",
-        "activeId": "daily",
-        "beforeKeys": before.keys,
-        "afterKeys": after.keys,
-        "dpi": after.dpi,
-        "polling": after.polling,
-        "pointerSpeed": after.pointer_speed,
-        "defaultKeys": after.default_keys,
-    }))
-}
+use {
+    controller::{Snapshot, NORMAL_MOUSE_KEYS},
+    std::time::Duration,
+    tray::LockControl,
+    window::open_lifecycle_window,
+};
 
 fn main() {
     if update_install::dispatch() {
+        return;
+    }
+    if installation::dispatch() {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--lock-hotkey-smoke") {
+        hotkeys_smoke::run();
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--resource-probe") {
+        resource_probe::run();
         return;
     }
     #[cfg(debug_assertions)]
@@ -680,6 +214,13 @@ fn main() {
     let restore_default = arguments
         .iter()
         .any(|arg| arg == "--restore-default-profile");
+    if !restore_default {
+        match installation::forward_to_installed() {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => log(&format!("统一启动入口未完成：{error}")),
+        }
+    }
     let instance = match platform::single_instance() {
         Ok(Some(instance)) => Arc::new(instance),
         Ok(None) => {
@@ -713,16 +254,51 @@ fn main() {
         return;
     }
     log(concat!("boot v", env!("CARGO_PKG_VERSION")));
+    if !installation::ensure_runtime() {
+        return;
+    }
     let background_start = arguments.iter().any(|arg| arg == "--background");
     let result = tauri::Builder::default()
         .setup(move |app| {
             let path = app.path().app_data_dir()?.join("settings.json");
             let core = Arc::new(Controller::new(path).map_err(std::io::Error::other)?);
             app.manage(core.clone());
+            if installation::status().is_ok_and(|status| status.installed) {
+                let result = (|| -> Result<(), String> {
+                    let enabled = core
+                        .saved
+                        .lock()
+                        .map_err(|_| "配置状态锁不可用")?
+                        .ui
+                        .as_ref()
+                        .is_some_and(|ui| ui.settings.start_at_login);
+                    platform::autostart(enabled)?;
+                    installation::refresh_metadata()
+                })();
+                if let Err(error) = result {
+                    log(&format!("启动入口修复未完成：{error}"));
+                }
+            }
             app.manage(Arc::new(cursor_skins::Downloads::default()));
             app.manage(Arc::new(cursor_previews::PreviewCache::default()));
             app.manage(Arc::new(updater::Updater::default()));
+            let telemetry = polling_rate::Store::new();
+            let _ = core.telemetry.set(telemetry.clone());
+            telemetry.restore(core.telemetry_records());
+            app.manage(telemetry.clone());
+            let telemetry_service = polling_input::start(polling_rate::Service::start(
+                telemetry,
+                app.handle().clone(),
+            ));
+            app.manage(telemetry_service);
             tray(app)?;
+            let hotkey_app = app.handle().clone();
+            if let Err(error) = hotkeys::start(
+                app.path().app_data_dir()?.join("global-hotkeys.json"),
+                move || toggle_profile_lock(&hotkey_app),
+            ) {
+                log(&format!("全局快捷键启动失败：{error}"));
+            }
             let display_core = core.clone();
             let display_app = app.handle().clone();
             taskbar::start(
@@ -745,6 +321,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                hotkeys::capture(false);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let core = window.state::<Arc<Controller>>();
@@ -754,19 +333,25 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            load_state,
-            initialize_state,
-            apply_profile,
-            save_state,
-            read_snapshot,
-            set_dpi,
-            set_profile_preference,
-            set_polling,
-            set_pointer_speed,
-            list_processes,
-            list_applications,
-            list_game_executables,
-            choose_program_files,
+            commands::installation_status,
+            commands::installation_action,
+            commands::lock_hotkey_status,
+            commands::set_lock_hotkey,
+            commands::lock_hotkey_capture,
+            commands::load_state,
+            commands::initialize_state,
+            commands::apply_profile,
+            commands::save_state,
+            commands::read_snapshot,
+            commands::polling_rate_snapshot,
+            commands::set_dpi,
+            commands::set_profile_preference,
+            commands::set_polling,
+            commands::set_pointer_speed,
+            commands::list_processes,
+            commands::list_applications,
+            commands::list_game_executables,
+            commands::choose_program_files,
             updater::update_status,
             updater::check_updates,
             updater::download_update,
@@ -780,19 +365,26 @@ fn main() {
             cursor_skins::open_cursor_skin_folder,
             cursor_skins::open_cursor_skin_link,
             cursor_skins::enable_cursor_skin,
+            cursor_skins::disable_cursor_skin,
             cursor_skins::delete_cursor_skin,
+            cursor_skins::import_cursor_skin,
             cursor_skins::open_cursor_collection,
-            window_action
+            commands::window_action
         ])
         .build(tauri::generate_context!());
     match result {
-        Ok(app) => app.run(|_, event| {
+        Ok(app) => app.run(|app, event| {
             if let tauri::RunEvent::Ready = event {
                 if let Err(error) = update_install::confirm_startup() {
                     log(&format!("更新启动确认失败：{error}"));
                 }
             }
             if let tauri::RunEvent::Exit = event {
+                app.state::<PollingService>().stop();
+                if let Err(error) = app.state::<Arc<Controller>>().flush_telemetry() {
+                    log(&format!("回报率记录保存失败：{error}"));
+                }
+                hotkeys::stop();
                 switch_popup::stop();
                 taskbar::stop();
             }

@@ -15,7 +15,7 @@ test('bundled thumbnails match current catalog sources and preserve attribution,
     const file=new URL('../'+item.src,import.meta.url);const info=await stat(file);assert.equal(info.size,item.bytes);assert.ok(info.size<180000);
     if(!unique.has(item.src)){unique.add(item.src);total+=info.size;}
   }
-  assert.equal(Object.keys(thumbnails).length,19);assert.ok(total<1100000);
+  assert.deepEqual(themes.filter(theme=>!thumbnails[theme.id]).map(theme=>theme.id),['rose-pine']);assert.ok(total<1400000);
 });
 
 test('intersection batches request only visible fallback cards and discard queued offscreen cards',async()=>{
