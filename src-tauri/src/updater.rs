@@ -20,8 +20,7 @@ use windows::{
 };
 
 pub const REPOSITORY: &str = "https://github.com/zhixiao113/rapoo-control";
-// TODO: Replace with the release owner's minisign public key before distribution.
-pub const UPDATE_PUBLIC_KEY: &str = "REPLACE_WITH_MINISIGN_PUBLIC_KEY";
+pub const UPDATE_PUBLIC_KEY: &str = "RWS5YIGQ5dC0asnavSceAXkztdx34fhkdk3SDbrldl3Gfczmx4Dg5poT";
 const MAX_SIGNATURE: u64 = 4096;
 const API: &str = "https://api.github.com/repos/zhixiao113/rapoo-control/releases?per_page=100";
 pub const MAX_EXE: u64 = 128 * 1024 * 1024;
@@ -795,6 +794,11 @@ RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7b
 trusted comment: timestamp:1633700835\tfile:test\tprehashed
 wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJAgAooBQ==";
 
+    #[test]
+    fn signature_release_public_key_parses() {
+        minisign_verify::PublicKey::from_base64(UPDATE_PUBLIC_KEY).unwrap();
+        assert!(verify_signature(UPDATE_PUBLIC_KEY, b"test", TEST_SIG).is_err());
+    }
     #[test]
     fn signature_valid() {
         verify_signature(TEST_KEY, b"test", TEST_SIG).unwrap();
