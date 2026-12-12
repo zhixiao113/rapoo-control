@@ -6,12 +6,12 @@
 
 1. 核对 `%USERPROFILE%\rapoo.pub` 第二行与 `src-tauri/src/updater.rs` 中的 `UPDATE_PUBLIC_KEY` 一致。当前 Ed25519 公钥 ID 为 `936D9B20C4762E10`。
 2. 在仓库根目录运行 `npm.cmd run build:native -- --stage`。禁止发布使用占位公钥的构建，它们无法自动更新。
-3. 在 Windows CMD 中执行下列命令。Minisign 2.x 需要 `-E` 选择 Ed25519，省略 `-s` 会使用默认密钥。由发布者本人交互输入口令。
+3. 在 Windows CMD 中执行下列命令。Minisign 2.0.1 在签名时用 `-s` 指定项目密钥，不能同时传 `-E`。`-x` 明确指定签名文件名。由发布者本人交互输入口令。
 
 ```bat
 cd /d artifacts\release
-minisign -S -E -s "%USERPROFILE%\.minisign\rapoo.key" -m RapooControl.exe
-minisign -V -H -p "%USERPROFILE%\rapoo.pub" -m RapooControl.exe
+minisign -S -s "%USERPROFILE%\.minisign\rapoo.key" -m RapooControl.exe -x RapooControl.exe.minisig
+minisign -V -H -p "%USERPROFILE%\rapoo.pub" -m RapooControl.exe -x RapooControl.exe.minisig
 ```
 
 4. 仅在验签通过后，将该 EXE 和同名 `.minisig` 一起上传到 GitHub Release 草稿，确认齐全后发布。重新构建后必须重新签名。
