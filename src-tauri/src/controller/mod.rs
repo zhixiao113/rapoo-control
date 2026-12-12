@@ -1501,8 +1501,8 @@ impl Controller {
     }
 }
 mod hardware;
-use hardware::*;
 pub use hardware::open_device;
+use hardware::*;
 
 #[cfg(test)]
 mod hardware_tests;

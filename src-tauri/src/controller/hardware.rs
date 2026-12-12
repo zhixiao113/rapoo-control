@@ -122,7 +122,10 @@ pub(super) fn prepare_transfer(profile: &Profile) -> Result<Transfer, String> {
         target,
     })
 }
-pub(super) fn target_hardware(before: &HardwareState, profile: &Profile) -> Result<HardwareState, String> {
+pub(super) fn target_hardware(
+    before: &HardwareState,
+    profile: &Profile,
+) -> Result<HardwareState, String> {
     validate_hardware(before)?;
     if profile.keys.len() != 11 {
         return Err("设备档位或按键数量无效，未写入".into());
@@ -224,7 +227,10 @@ pub(super) fn restore_pointer_speed(value: u32) -> Result<(), String> {
     }
     platform::set_pointer_speed(value).map(|_| ())
 }
-pub(super) fn restore_on_device(device: &hid::Device, before: &HardwareState) -> Result<(), String> {
+pub(super) fn restore_on_device(
+    device: &hid::Device,
+    before: &HardwareState,
+) -> Result<(), String> {
     let mut errors = Vec::new();
     {
         let current = read_keys(device).ok();

@@ -186,8 +186,7 @@ fn launcher_default_mode_preserves_bindings_and_game_inheritance() {
         "daily"
     );
     assert_eq!(serde_json::to_value(&ui.profiles).unwrap(), bindings);
-    let mut saved: UiState =
-        serde_json::from_value(serde_json::to_value(&ui).unwrap()).unwrap();
+    let mut saved: UiState = serde_json::from_value(serde_json::to_value(&ui).unwrap()).unwrap();
     assert!(saved.settings.launcher_uses_default);
     saved.profiles[1].processes = vec!["game.exe".into()];
     assert_eq!(
@@ -259,15 +258,10 @@ fn launcher_descendant_inherits_but_explicit_game_and_web_rules_win() {
     );
     ui.profiles[1].processes.push("game.exe".into());
     assert_eq!(
-        ui.matching_profile_with_ancestors(
-            "game.exe",
-            r"e:\games\bin\game.exe",
-            "",
-            &ancestors
-        )
-        .unwrap()
-        .0
-        .id,
+        ui.matching_profile_with_ancestors("game.exe", r"e:\games\bin\game.exe", "", &ancestors)
+            .unwrap()
+            .0
+            .id,
         "b"
     );
     let wrong = vec![crate::process_tree::Process {
@@ -275,15 +269,10 @@ fn launcher_descendant_inherits_but_explicit_game_and_web_rules_win() {
         ..ancestors[0].clone()
     }];
     assert_eq!(
-        ui.matching_profile_with_ancestors(
-            "othergame.exe",
-            r"e:\games\othergame.exe",
-            "",
-            &wrong
-        )
-        .unwrap()
-        .0
-        .id,
+        ui.matching_profile_with_ancestors("othergame.exe", r"e:\games\othergame.exe", "", &wrong)
+            .unwrap()
+            .0
+            .id,
         "daily"
     );
 }
@@ -316,8 +305,7 @@ fn exact_paths_separate_installations_and_preserve_roundtrip_preferences() {
     assert!(ui
         .matching_profile_rule("game.exe", r"F:\Other\game.exe", "")
         .is_none());
-    let mut restored: UiState =
-        serde_json::from_slice(&serde_json::to_vec(&ui).unwrap()).unwrap();
+    let mut restored: UiState = serde_json::from_slice(&serde_json::to_vec(&ui).unwrap()).unwrap();
     restored.validate().unwrap();
     assert_eq!(
         serde_json::to_value(&restored).unwrap(),
@@ -488,8 +476,7 @@ fn website_rules_precede_browser_binding_and_survive_roundtrip() {
         ui.matching_profile("chrome.exe", "abc 😀😀").unwrap().id,
         "a"
     );
-    let mut restored: UiState =
-        serde_json::from_slice(&serde_json::to_vec(&ui).unwrap()).unwrap();
+    let mut restored: UiState = serde_json::from_slice(&serde_json::to_vec(&ui).unwrap()).unwrap();
     restored.validate().unwrap();
     assert_eq!(
         restored.profiles[0].application_names["chrome.exe"],
@@ -668,8 +655,7 @@ fn taskbar_percentage_survives_transient_battery_and_configuration_failures() {
 }
 #[test]
 fn battery_refresh_preserves_confirmed_config_and_yields_to_device_transactions() {
-    let path =
-        std::env::temp_dir().join(format!("rapoo-battery-only-{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("rapoo-battery-only-{}.json", std::process::id()));
     let core = Controller::new(path).unwrap();
     let _io = core.io.lock().unwrap();
     assert!(core.refresh_battery().is_none()); // No PnP/HID work while busy.
@@ -767,8 +753,7 @@ fn taskbar_option_defaults_on_and_only_displays_available_device_battery() {
     assert_eq!(core.taskbar_battery(), Some((true, Some(81))));
     let mut saved = core.load();
     saved.ui.as_mut().unwrap().settings.taskbar_battery = false;
-    let restored: Persisted =
-        serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    let restored: Persisted = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
     assert!(!restored.ui.as_ref().unwrap().settings.taskbar_battery);
     *core.saved.lock().unwrap() = restored;
     assert_eq!(core.taskbar_battery(), Some((false, Some(81))));
@@ -833,8 +818,7 @@ fn radio_recovery_invalidates_foreground_cache_even_when_no_profile_is_applied()
 }
 #[test]
 fn bluetooth_battery_failure_clears_old_percentage_without_losing_connection_or_profiles() {
-    let path =
-        std::env::temp_dir().join(format!("rapoo-bt-battery-{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("rapoo-bt-battery-{}.json", std::process::id()));
     let core = Controller::new(path).unwrap();
     let ui = fixture();
     let original = serde_json::to_value(&ui).unwrap();
