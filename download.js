@@ -5,12 +5,9 @@
   const CACHE_KEY = 'rapoo-release-cache-v1';
   const CACHE_TTL = 10 * 60 * 1000;
 
-  const buttons = [...document.querySelectorAll('[data-release-download]')];
-  const status = document.querySelector('[data-download-status]');
   const versionNodes = [...document.querySelectorAll('[data-release-version]')];
   const dateNodes = [...document.querySelectorAll('[data-release-date]')];
   const sizeNodes = [...document.querySelectorAll('[data-release-size]')];
-  let pending = false;
 
   const toMiB = bytes => `${(bytes / 1048576).toFixed(1)} MiB`;
 
@@ -83,11 +80,9 @@
     }
   }
 
-  async function fetchLatest(force) {
-    if (!force) {
-      const cached = readCache();
-      if (cached) return cached;
-    }
+  async function fetchLatest() {
+    const cached = readCache();
+    if (cached) return cached;
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -120,44 +115,11 @@
   async function hydrate() {
     if (!versionNodes.length && !dateNodes.length && !sizeNodes.length) return;
     try {
-      const release = await fetchLatest(false);
+      const release = await fetchLatest();
       fillRelease(release, findAsset(release));
     } catch {
       /* 保持兜底文案 */
     }
-  }
-
-  for (const button of buttons) {
-    button.addEventListener('click', async event => {
-      event.preventDefault();
-      if (pending) return;
-      const name = button.dataset.releaseDownload;
-      if (name !== ASSET_NAME) return;
-      pending = true;
-      for (const item of buttons) {
-        item.setAttribute('aria-disabled', 'true');
-        item.setAttribute('aria-busy', 'true');
-      }
-      if (status) status.textContent = '正在查询最新正式版…';
-      try {
-        const release = await fetchLatest(true);
-        const asset = findAsset(release);
-        fillRelease(release, asset);
-        if (!asset) {
-          throw new Error(`最新正式版 ${release.tag_name} 暂未提供安装包，请稍后重试。`);
-        }
-        if (status) status.textContent = `正在下载正式版 ${release.tag_name}…`;
-        window.location.assign(asset.browser_download_url);
-      } catch (error) {
-        if (status) status.textContent = error.message || '查询失败，请稍后重试。';
-      } finally {
-        pending = false;
-        for (const item of buttons) {
-          item.removeAttribute('aria-disabled');
-          item.removeAttribute('aria-busy');
-        }
-      }
-    });
   }
 
   if (document.readyState === 'loading') {
