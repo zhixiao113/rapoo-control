@@ -782,6 +782,34 @@ impl Controller {
         let _io = self.io.lock().unwrap();
         self.read_locked()
     }
+    pub fn check_local_receiver(&self) -> Result<bool, String> {
+        let _io = self.io.try_lock().map_err(|_| "设备正忙，请稍后再点本机")?;
+        if crate::connection::detect(false).is_some() {
+            return Ok(false);
+        }
+        Ok(hid::open_single_for_handoff()
+            .is_some_and(|device| hardware::read_dpi_index(&device).is_ok()))
+    }
+    pub fn switch_to_other_receiver(&self) -> Result<(), String> {
+        // This release uses the already-paired second receiver only.
+        let packet = protocol::receiver_channel_packet(2).ok_or("备用接收器不可用")?;
+        let _io = self.io.try_lock().map_err(|_| "设备正忙，本次没有发送")?;
+        if self.updating.load(Ordering::SeqCst) {
+            return Err("应用正在更新，本次没有发送".into());
+        }
+        if crate::connection::detect(false).is_some() {
+            return Err("检测到蓝牙或有线连接，本次没有发送；请用本机 2.4G".into());
+        }
+        let device = hid::open_single_for_handoff().ok_or("未找到唯一可操作的本机 2.4G 接收器")?;
+        // Read-only preflight against this specific handle, never the cached UI
+        // state or the receiver's mere presence. No DPI/profile writes are made.
+        hardware::read_dpi_index(&device)
+            .map_err(|_| "没有确认鼠标当前连着本机接收器，本次没有发送")?;
+        if !device.send_output_once(&packet) {
+            return Err("Windows 未确认发送；请先查看目标光标，不会自动重试".into());
+        }
+        Ok(())
+    }
     pub fn refresh_configuration(&self) -> Option<Snapshot> {
         let _io = self.io.try_lock().ok()?;
         Some(self.read_locked())
@@ -1501,6 +1529,7 @@ impl Controller {
     }
 }
 mod hardware;
+mod legacy_binding;
 pub use hardware::open_device;
 use hardware::*;
 

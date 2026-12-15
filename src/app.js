@@ -1,4 +1,5 @@
 import { createAboutPage, aboutIcon } from './about.js';
+import { createCrossDevices } from './cross-device.js';
 import { createInstallation } from './installation.js';
 import { createGlobalHotkey } from './global-hotkey.js';
 import { createCursorSkins } from './cursor-skins.js';
@@ -44,6 +45,9 @@ const paths = {
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   layers: '<path d="m12 3 10 5-10 5L2 8Zm-9 10 9 5 9-5M3 18l9 5 9-5"/>',
   settings: '<path d="m9 3 6 0 1 3 3 1 2 5-2 3-1 4-5 2-3-2-4-1-2-5 2-3 1-4Z"/><circle cx="12" cy="12" r="3"/>',
+  cross: '<rect x="2" y="4" width="8" height="7" rx="1"/><rect x="14" y="13" width="8" height="7" rx="1"/><path d="M13 7h7m-2-2 2 2-2 2M11 17H4m2-2-2 2 2 2"/>',
+  receiver: '<rect x="6" y="8" width="12" height="13" rx="2"/><path d="M9 8V3h6v5m-3-3h.01"/>',
+  laptop: '<rect x="4" y="4" width="16" height="12" rx="2"/><path d="m4 16-2 3h20l-2-3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="m5 12 4 4L19 6"/>',
   pen: '<path d="m15 4 5 5M4 20l2-7L17 2l5 5-11 11Zm2-7 5 5"/>',
   trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
@@ -67,8 +71,21 @@ let storageWarning = '';
 try { const stored = localStorage.getItem(STORAGE_KEY); state = stored ? validateState(clearDefaultBindings(JSON.parse(stored))) : createState(); hadStoredState = Boolean(stored); }
 catch { state = createState(); storageWarning = '原有本地数据无法加载，暂使用默认预览；原数据未覆盖。'; }
 if (!nativeHost) state = normalizeDefaultProfile(state);
+const crossDevices = createCrossDevices({
+  native: nativeHost,
+  snapshot: () => nativeSnapshot,
+  icon,
+  repaint: () => { if (view === 'cross') render(); },
+  sendOther: () => invokeNative('switch_to_other_receiver'),
+  checkLocal: () => invokeNative('check_local_receiver'),
+  legacyApi: {
+    pending: () => invokeNative('legacy_binding_pending'),
+    restore: () => invokeNative('restore_legacy_binding'),
+  },
+  notify,
+});
 const requestedView = new URLSearchParams(location.search).get('view');
-let view = ['rate', 'keys', 'dpi', 'profiles', 'skins', 'settings', 'about'].includes(requestedView) ? requestedView : 'keys';
+let view = ['rate', 'keys', 'dpi', 'profiles', 'cross', 'skins', 'settings', 'about'].includes(requestedView) ? requestedView : 'keys';
 let collapsed = false;
 let expanded = false;
 let sidebarAnim = '';
@@ -169,10 +186,10 @@ function focusSelector(element) {
   return null;
 }
 function openDialog(label = '设置') { returnFocus = focusSelector(document.activeElement); dialog.setAttribute('aria-label', label); dialog.showModal(); mountToast(); }
-function navigate(nextView) { cursorSkins.leave(); view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); if (view === 'about') void aboutPage.enter(); if (view === 'settings') { void globalHotkey.enter(); void installationPage.enter(); } if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); } }
+function navigate(nextView) { cursorSkins.leave(); view = nextView; collapsed = false; history.replaceState(null, '', `?view=${view}`); render(); if (view === 'cross' && nativeReady) void crossDevices.enter(); if (view === 'about') void aboutPage.enter(); if (view === 'settings') { void globalHotkey.enter(); void installationPage.enter(); } if (view === 'skins') { cursorSkins.observe(); void cursorSkins.enter(); } }
 function sidebar() {
   const connection = connectionPresentation(nativeSnapshot, nativeHost);
-  return `<aside class="sidebar${state.settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${sidebarAnim ? ` sidebar-anim-${sidebarAnim}` : ''}"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['rate', 'activity', '实时回报率'], ['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['skins', 'pointer', '\u6307\u9488\u76ae\u80a4'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><button class="nav-item sidebar-about ${view === 'about' ? 'active' : ''}" data-view="about" ${view === 'about' ? 'aria-current="page"' : ''}>${aboutIcon('info')}<span>关于</span></button><button class="nav-item sidebar-toggle" data-setting="sidebarCollapsed" aria-label="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}" title="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}">${icon('panelCollapse')}<span>${state.settings.sidebarCollapsed ? '展开' : '收起'}</span></button><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>${APP_VERSION}</span></div></div></aside>`;
+  return `<aside class="sidebar${state.settings.sidebarCollapsed ? ' sidebar-collapsed' : ''}${sidebarAnim ? ` sidebar-anim-${sidebarAnim}` : ''}"><a class="brand" href="./"><img class="brand-mark" src="./assets/app-icon.svg" alt=""><div><b>Rapoo Control</b><small>MT760 CONTROL CENTER</small></div></a><div class="device"><span class="device-icon">${icon('mouse')}</span><div><b>MT760</b><small class="connection-label ${connection.mode}">${connection.label}</small></div><span class="device-dot ${connection.mode}"></span></div><div class="nav-caption">设备设置</div><nav aria-label="功能页面">${[['rate', 'activity', '实时回报率'], ['keys', 'mouse', '按键设置'], ['dpi', 'target', 'DPI 与性能'], ['profiles', 'layers', '配置文档'], ['cross', 'cross', '跨设备'], ['skins', 'pointer', '\u6307\u9488\u76ae\u80a4'], ['settings', 'settings', '软件设置']].map(([id, symbol, label]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(symbol)}<span>${label}</span></button>`).join('')}</nav><div class="sidebar-bottom"><button class="nav-item sidebar-about ${view === 'about' ? 'active' : ''}" data-view="about" ${view === 'about' ? 'aria-current="page"' : ''}>${aboutIcon('info')}<span>关于</span></button><button class="nav-item sidebar-toggle" data-setting="sidebarCollapsed" aria-label="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}" title="${state.settings.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}">${icon('panelCollapse')}<span>${state.settings.sidebarCollapsed ? '展开' : '收起'}</span></button><section class="battery-card" aria-label="鼠标电量"><div><span>MT760</span><b>${nativeHost ? nativeSnapshot?.battery == null ? '--' : `${nativeSnapshot.battery}%` : '81%'}</b></div><div class="battery-track" role="progressbar" aria-label="${nativeHost ? 'MT760 电量' : 'MT760 示例电量'}" aria-valuemin="0" aria-valuemax="100" ${!nativeHost || nativeSnapshot?.battery != null ? `aria-valuenow="${nativeHost ? nativeSnapshot.battery : 81}"` : ''}><span style="width:${nativeHost ? nativeSnapshot?.battery ?? 0 : 81}%"></span></div></section><div class="sidebar-version"><span>${nativeHost ? '本地应用' : '本地预览'}</span><span>${APP_VERSION}</span></div></div></aside>`;
 }
 function windowBar() {
   return `<header class="top-bar" data-tauri-drag-region><div class="user-chip"><span class="avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span><div class="user-meta"><b>本地用户</b><small>MT760 无线办公鼠标</small></div><span class="top-sep"></span>${profileSelect()}</div><div class="window-actions"><span class="device-pill">MT760</span><button class="icon-btn" data-action="collapse" aria-label="收起设置窗口">${icon('minus')}</button><button class="icon-btn" data-action="expand" aria-label="切换宽屏预览">${icon('expand')}</button><button class="icon-btn window-close" data-action="collapse" aria-label="关闭设置窗口预览">${icon('close')}</button></div></header>`;
@@ -297,7 +314,7 @@ function render() {
   document.documentElement.dataset.design = 'blue';
   document.documentElement.toggleAttribute('data-native-ready', nativeReady);
   app.inert = nativeHost && (!nativeReady || nativeBusy);
-  app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ rate: rateView, keys: keysView, dpi: dpiView, profiles: profilesView, skins: cursorSkins.render, settings: settingsView, about: () => aboutPage.render(APP_VERSION) })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
+  app.innerHTML = `<div class="workspace-caption"><span>${icon('mouse')} rapoo <b>/ control</b></span><span>MT760 · WINDOWS</span></div><div class="app-window ${expanded ? 'expanded' : ''}">${sidebar()}<div class="window-main">${windowBar()}<main>${collapsed ? `<section class="collapsed-view">${icon('mouse')}<h1>设置窗口已收起</h1><button class="button primary" data-action="reopen">打开设置</button></section>` : ({ rate: rateView, keys: keysView, dpi: dpiView, profiles: profilesView, cross: crossDevices.render, skins: cursorSkins.render, settings: settingsView, about: () => aboutPage.render(APP_VERSION) })[view]()}</main><footer class="status-bar"><span><i></i> ${nativeHost ? esc(nativeStatus()) : '界面预览 · 未连接设备'}</span><span>${state.dpi} DPI<span class="status-separator">/</span>${state.polling} Hz<span class="status-separator">/</span>${esc(active().name)}</span></footer></div></div>${nativeHost ? '' : '<div class="preview-note">电量为示例；按键、指针速度和进程切换仅在本地预览。</div>'}`;
   renderedView = view;
   if (view === 'settings' && !collapsed) app.querySelector('main').insertAdjacentHTML('beforeend', batterySettings() + bindingOverview());
   const nextMain = app.querySelector('main');
@@ -527,6 +544,7 @@ app.addEventListener('click', async event => {
     }
   }
   const button = event.target.closest('button'); if (!button || button.disabled) return;
+  if (button.dataset.crossAction) { await crossDevices.action(button.dataset.crossAction); return; }
   if (button.dataset.aboutAction) { aboutPage.action(button.dataset.aboutAction); return; }
   if (button.dataset.skinAction) { await cursorSkins.action(button.dataset.skinAction, button.dataset.skin); return; }
   if (button.dataset.view) { navigate(button.dataset.view); return; }
@@ -584,6 +602,7 @@ app.addEventListener('keydown', event => {
 });
 dialog.addEventListener('click', event => {
   const button = event.target.closest('button'); if (!button) return;
+  if (button.dataset.crossAction) { void crossDevices.action(button.dataset.crossAction); return; }
   if (button.hasAttribute('data-dismiss')) { dialog.close(); return; }
   if (button.dataset.appTab && profileDraft) { profileDraft.appTab = button.dataset.appTab; profileDraft.gameRequest++; profileDraft.game = null; profileDraft.gameLoading = false; profileDraft.search = ''; renderProfileEditor('process-search'); return; }
   if (button.hasAttribute('data-remove-website') && profileDraft) { profileDraft.websites.splice(Number(button.dataset.removeWebsite), 1); renderProfileEditor(); return; }
@@ -834,6 +853,7 @@ async function startNative() {
     }
     adoptNativeView(await invokeNative('load_state'));
     nativeReady = true; render();
+    if (view === 'cross') void crossDevices.enter();
     if (view === 'settings') { void globalHotkey.enter(); void installationPage.enter(); }
     if (!snapshot.connected) notify(snapshot.message);
   } catch (error) {

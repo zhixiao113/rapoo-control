@@ -22,6 +22,13 @@ pub(crate) async fn read_snapshot(
     task(move || core.read()).await
 }
 #[tauri::command]
+pub(crate) async fn switch_to_other_receiver(
+    core: tauri::State<'_, Arc<Controller>>,
+) -> Result<(), String> {
+    let core = core.inner().clone();
+    task(move || core.switch_to_other_receiver()).await?
+}
+#[tauri::command]
 pub(crate) async fn load_state(
     core: tauri::State<'_, Arc<Controller>>,
 ) -> Result<StateView, String> {
@@ -196,6 +203,28 @@ async fn hotkey_on_main<T: Send + 'static>(
     .map_err(|e| e.to_string())?;
     task(move || receive.recv().map_err(|e| e.to_string())).await??
 }
+#[tauri::command]
+pub(crate) async fn legacy_binding_pending(
+    core: tauri::State<'_, Arc<Controller>>,
+) -> Result<bool, String> {
+    let core = core.inner().clone();
+    task(move || core.legacy_binding_pending()).await?
+}
+#[tauri::command]
+pub(crate) async fn restore_legacy_binding(
+    core: tauri::State<'_, Arc<Controller>>,
+) -> Result<(), String> {
+    let core = core.inner().clone();
+    task(move || core.restore_legacy_binding()).await?
+}
+#[tauri::command]
+pub(crate) async fn check_local_receiver(
+    core: tauri::State<'_, Arc<Controller>>,
+) -> Result<bool, String> {
+    let core = core.inner().clone();
+    task(move || core.check_local_receiver()).await?
+}
+
 #[tauri::command]
 pub(crate) async fn lock_hotkey_status(app: tauri::AppHandle) -> Result<hotkeys::Status, String> {
     hotkey_on_main(app, hotkeys::status).await

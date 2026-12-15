@@ -55,6 +55,19 @@ pub fn device_info_packet() -> [u8; REPORT_SIZE] {
     packet
 }
 
+/// MT760 vendor collection; based on the publicly reproduced Windows/Linux
+/// handoff: https://phreer.github.io/2024/08/11/mouse-switcher-rapoo.html
+/// No broadcast, unpair, or release command is accepted here.
+pub fn receiver_channel_packet(channel: u8) -> Option<[u8; REPORT_SIZE]> {
+    if !(1..=4).contains(&channel) {
+        return None;
+    }
+    let mut packet = [0u8; REPORT_SIZE];
+    packet[..3].copy_from_slice(&[REPORT_ID, GROUP, 0xAE]);
+    packet[7] = channel;
+    Some(packet)
+}
+
 pub fn battery_packet() -> [u8; REPORT_SIZE] {
     let mut packet = [0u8; REPORT_SIZE];
     packet[0] = REPORT_ID;
@@ -252,6 +265,19 @@ mod tests {
         assert_eq!(dpi_index(&[]), None);
         assert_eq!(dpi_index(&[3]), None);
     }
+    #[test]
+    fn receiver_handoff_only_encodes_explicit_supported_channels() {
+        for channel in 1..=4 {
+            let actual = receiver_channel_packet(channel).unwrap();
+            let mut expected = [0; 32];
+            expected[..8].copy_from_slice(&[0xba, 0xa5, 0xae, 0, 0, 0, 0, channel]);
+            assert_eq!(actual, expected);
+        }
+        for invalid in [0, 5, u8::MAX] {
+            assert!(receiver_channel_packet(invalid).is_none());
+        }
+    }
+
     #[test]
     fn combined_dpi_read_includes_index_without_a_second_device_command() {
         let mut data = [0; 24];

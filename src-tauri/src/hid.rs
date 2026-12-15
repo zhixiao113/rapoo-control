@@ -11,7 +11,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetInputReport, HidD_GetPreparsedData,
-    HidP_GetCaps, GUID_DEVINTERFACE_HID, HIDD_ATTRIBUTES, HIDP_CAPS, PHIDP_PREPARSED_DATA,
+    HidD_SetOutputReport, HidP_GetCaps, GUID_DEVINTERFACE_HID, HIDD_ATTRIBUTES, HIDP_CAPS,
+    PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{CloseHandle, GetLastError, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
@@ -57,6 +58,7 @@ const HIDP_STATUS_SUCCESS: i32 = 0x0011_0000;
 
 pub struct Device {
     handle: HANDLE,
+    identity: String,
 }
 
 unsafe impl Send for Device {}
@@ -70,6 +72,9 @@ impl Drop for Device {
 }
 
 impl Device {
+    pub(crate) fn identity(&self) -> &str {
+        &self.identity
+    }
     /// The HID input-report API may return a previous successful report after
     /// a new command is written. Let callers require a command-specific header
     /// before accepting it; stale/mismatched reports are retried like busy.
@@ -84,6 +89,12 @@ impl Device {
             matches,
             std::thread::sleep,
         )
+    }
+
+    /// Dispatch one output report. A successful Windows transfer is not
+    /// evidence that the destination received mouse input.
+    pub(crate) fn send_output_once(&self, packet: &[u8; REPORT_SIZE]) -> bool {
+        unsafe { HidD_SetOutputReport(self.handle, packet.as_ptr().cast(), REPORT_SIZE as u32) }
     }
 
     fn send(&self, packet: &[u8; REPORT_SIZE]) -> bool {
@@ -269,6 +280,14 @@ unsafe fn open_handle(path: PCWSTR) -> Option<HANDLE> {
 }
 
 pub fn open() -> Option<Device> {
+    enumerate(false)
+}
+
+pub(crate) fn open_single_for_handoff() -> Option<Device> {
+    enumerate(true)
+}
+
+fn enumerate(require_single: bool) -> Option<Device> {
     unsafe {
         let guid = GUID_DEVINTERFACE_HID;
         let info = SetupDiGetClassDevsW(
@@ -291,8 +310,15 @@ pub fn open() -> Option<Device> {
             }
             index += 1;
             if let Some(device) = open_interface(info, &interface) {
+                if require_single && found.is_some() {
+                    // More than one writable receiver on this PC; never choose by enumeration order.
+                    found = None;
+                    break;
+                }
                 found = Some(device);
-                break;
+                if !require_single {
+                    break;
+                }
             }
         }
 
@@ -371,7 +397,10 @@ unsafe fn open_path(path: PCWSTR) -> Option<Device> {
         None,
     )
     .ok()?;
-    Some(Device { handle })
+    Some(Device {
+        handle,
+        identity: wide_to_string(path.0),
+    })
 }
 
 #[cfg(test)]
