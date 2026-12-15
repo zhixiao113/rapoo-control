@@ -746,6 +746,11 @@ pub fn open_project_link(destination: String) -> Result<(), String> {
         "issues" => "/issues",
         "releases" => "/releases",
         "license" => "/blob/main/LICENSE",
+        "website" => {
+            return crate::cursor_skins::open_project_url(
+                "https://zhixiao113.github.io/rapoo-control/",
+            );
+        }
         "developer" => {
             return crate::cursor_skins::open_project_url("https://github.com/zhixiao113");
         }

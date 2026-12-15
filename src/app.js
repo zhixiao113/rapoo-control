@@ -1,4 +1,4 @@
-import { createAboutPage, aboutIcon } from './about.js';
+import { projectWebsite, createAboutPage, aboutIcon } from './about.js';
 import { createCrossDevices } from './cross-device.js';
 import { createInstallation } from './installation.js';
 import { createGlobalHotkey } from './global-hotkey.js';
@@ -534,10 +534,9 @@ app.addEventListener('click', async event => {
   if (hotkeyButton) { await globalHotkey.action(hotkeyButton.dataset.hotkeyAction); return; }
   const projectLink = event.target.closest('.about-page a');
   if (projectLink) {
-    if (projectLink.dataset.aboutNoop !== undefined) { event.preventDefault(); return; }
     if (nativeHost) {
       event.preventDefault();
-      const destinations = { 'mailto:2893653041@qq.com': 'email', 'https://github.com/zhixiao113': 'developer', 'https://github.com/zhixiao113/rapoo-control': 'repository', 'https://github.com/zhixiao113/rapoo-control/issues': 'issues', 'https://github.com/zhixiao113/rapoo-control/releases': 'releases', 'https://github.com/zhixiao113/rapoo-control/blob/main/LICENSE': 'license' };
+      const destinations = { [projectWebsite]: 'website', 'mailto:2893653041@qq.com': 'email', 'https://github.com/zhixiao113': 'developer', 'https://github.com/zhixiao113/rapoo-control': 'repository', 'https://github.com/zhixiao113/rapoo-control/issues': 'issues', 'https://github.com/zhixiao113/rapoo-control/releases': 'releases', 'https://github.com/zhixiao113/rapoo-control/blob/main/LICENSE': 'license' };
       const destination = destinations[projectLink.href];
       if (destination) try { await invokeNative('open_project_link', { destination }); } catch (error) { notify('无法打开链接：' + error); }
       return;

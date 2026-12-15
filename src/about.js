@@ -1,4 +1,5 @@
 const repository = 'https://github.com/zhixiao113/rapoo-control';
+export const projectWebsite = 'https://zhixiao113.github.io/rapoo-control/';
 const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const symbols = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/>',
@@ -81,7 +82,7 @@ export function createAboutPage({ repaint, native = false, invoke, canInstall = 
         <section class="about-panel about-faq" aria-label="常见问题解答"><h3 class="about-card-heading">${aboutIcon('message')} 常见问题解答</h3>${questions.map(([title, body], i) => disclosure(`faq-${i}`, title, `<p>${body}</p>`)).join('')}</section>
         <section class="about-panel about-contact" aria-label="开发者与联系"><h3 class="about-card-heading">${aboutIcon('rocket')} 开发者与联系</h3><div class="about-developer"><span class="about-developer-avatar"><img src="./assets/developer-avatar.jpg" alt=""><span></span></span><div><strong>zhixiao</strong><span>Rapoo Control 开发者</span></div><span class="about-author-label">作者</span></div><div class="about-contact-links">
           ${externalLink('mailto:2893653041@qq.com', '<strong>邮箱</strong><small>2893653041@qq.com</small>', 'message')}
-          <a data-about-noop href="#">${aboutIcon('external')}<span><strong>官网</strong><small>暂定</small></span></a>
+          ${externalLink(projectWebsite, '<strong>官网</strong><small>下载与更新</small>')}
           ${externalLink(repository, '<strong>开源仓库</strong><small>zhixiao113 / rapoo-control</small>', 'code')}
         </div><p class="about-contact-note">反馈时附上版本号与连接方式，<br>可以帮助更快定位问题。</p></section>
       </div>
